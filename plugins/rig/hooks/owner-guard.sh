@@ -15,6 +15,8 @@
 #     the Merges API;
 #   - a REST merge (a PUT to pulls/N/merge) that does not name the
 #     reviewed head's SHA, written literally, so a moved head is merged;
+#   - any command that fits the allow rule for a REST merge
+#     (bin/rig-install) but is not exactly its literal form;
 #   - taking a hold away so the PR can then be merged: editing or deleting
 #     the body, comment or review that carries the hold line;
 #   - posting a hold release ("hold released" and close variants) in a
@@ -294,6 +296,39 @@ W="[^[:alnum:]_.-]"
 grep -qE "(^|$W)(gh|curl|wget)(\$|$W)|api\.github\.com" \
     <<<"$(tr -d "\"'\\\\" <<<"$cmd")" || exit 0
 relevant=1
+
+# The REST merge that an allow rule approves without asking
+# (bin/rig-install, RIG_AGENT_MERGE=1). The rule's * matches anything,
+# spaces and flags included, so a command that fits it may be any GitHub
+# write dressed up with a merge path and two fields. Whatever fits the
+# rule, as a whole or as a part a ; & | ( ) ` or newline sets apart, with
+# runs of white space as one space and quotes and backslashes dropped,
+# must be exactly the literal form: one -X, these two fields and nothing
+# else, no quotes, variables or substitutions. A line of a heredoc that
+# fits is held to it too: fail closed.
+MERGE_GLOB='gh api -X PUT repos/*/pulls/*/merge -f merge_method=* -f sha=*'
+MERGE_EXACT='^gh api -X PUT repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/[0-9]+/merge -f merge_method=(merge|squash|rebase) -f sha=[0-9a-fA-F]{40}$'
+exact_merge() {   # $1 a command, or a part of one
+    local s="$1" n
+    # Most parts are nothing like it: skip them without a subshell.
+    n="${s//[\"\'\\]/}"
+    [[ "$n" == *merge_method=*sha=* ]] || return 0
+    s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"
+    n="$(printf '%s' "$s" | tr -d "\"'\\\\" | tr -s '[:space:]' ' ')"
+    n="${n# }"
+    while [[ "$n" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^\ ]*\ (.*)$ ]]; do n="${BASH_REMATCH[1]}"; done
+    # shellcheck disable=SC2053  # a pattern, on purpose
+    [[ "$n" == $MERGE_GLOB ]] || return 0
+    [[ "$s" =~ $MERGE_EXACT ]] && return 0
+    refuse "this fits the allow rule for a REST merge but is not exactly its form, so it is refused: the rule would approve it unchecked. Run the merge as a command of its own, written literally with nothing added: gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=<40-digit head SHA>."
+}
+exact_merge "$cmd"
+if grep -q 'merge_method=' <<<"$(tr -d "\"'\\\\" <<<"$cmd")"; then
+    while IFS= read -r part; do
+        exact_merge "$part"
+    done <<<"$(printf '%s' "$cmd" | tr ';&|()`' '[\n*]')"
+fi
+
 # (Here-strings, not pipes, feed grep -q throughout: with pipefail, grep
 # quitting at the first match fails the writer of a long text, and the
 # match reads as none.)
@@ -449,13 +484,21 @@ MERGE_HOW="Write the merge out literally: gh api -X PUT repos/OWNER/REPO/pulls/N
 # PAY_HAS_BODY=1 once one is seen, its text in PAY_BODY. A payload that is
 # not JSON but mentions "body" counts as a body the guard cannot read.
 PAY_BODY=""; PAY_HAS_BODY=0
-# PAY_SHA=1 once the payload carries a head SHA (a "sha" field of 40 hex
-# digits, written literally), which a REST merge must send.
-PAY_SHA=0
+# PAY_SHA=1 once the body sent carries a head SHA (a "sha" field of 40 hex
+# digits, written literally), which a REST merge must send. Fields count
+# only when there is no --input (with one, gh sends them in the query
+# string), and only one sha field: of two, the guard cannot tell which
+# GitHub reads. FIELD_SHAS counts them, FIELD_SHA_OK=0 once one is not
+# literal.
+PAY_SHA=0; FIELD_SHAS=0; FIELD_SHA_OK=1
 SHA_RE='^[0-9a-fA-F]{40}$'
 note_field() {   # $1 a -f/-F field, $2 its value as sent (the file's, for @)
     case "$1" in body=*) PAY_HAS_BODY=1; PAY_BODY="$PAY_BODY"$'\n'"$2" ;; esac
-    case "$1" in sha=*) if [[ "$2" =~ $SHA_RE ]]; then PAY_SHA=1; fi ;; esac
+    case "$1" in
+        sha=*)
+            FIELD_SHAS=$((FIELD_SHAS + 1))
+            [[ "$2" =~ $SHA_RE ]] || FIELD_SHA_OK=0 ;;
+    esac
     return 0
 }
 note_blob() {    # $1 a JSON payload
@@ -569,8 +612,8 @@ gh_label() {
 
 # gh api: method, path and the payload it sends.
 gh_api() {
-    local method="" path="" fields=0 w text="" bad=0 f c
-    PAY_BODY=""; PAY_HAS_BODY=0; PAY_SHA=0
+    local method="" path="" fields=0 w text="" bad=0 f c input=0
+    PAY_BODY=""; PAY_HAS_BODY=0; PAY_SHA=0; FIELD_SHAS=0; FIELD_SHA_OK=1
     while [ "$#" -gt 0 ]; do
         w="$1"; shift; f=""
         case "$w" in
@@ -586,7 +629,7 @@ gh_api() {
                 fields=1; text="$text"$'\n'"${w#*=}"
                 note_field "${w#*=}" "${w#*=*=}" ;;
             --input)
-                fields=1; add_file "${1:-}"
+                fields=1; input=1; add_file "${1:-}"
                 if c="$(payload_of "${1:-}")"; then
                     text="$text"$'\n'"$c"; note_blob "$c"
                 else bad=1; fi
@@ -607,6 +650,10 @@ gh_api() {
             esac
         fi
     done
+    if [ "$input" = 0 ]; then
+        PAY_SHA=0
+        if [ "$FIELD_SHAS" = 1 ] && [ "$FIELD_SHA_OK" = 1 ]; then PAY_SHA=1; fi
+    fi
     [ -n "$method" ] || { if [ "$fields" = 1 ]; then method=POST; else method=GET; fi; }
     method="$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')"
     [ "$method" = GET ] || POSTS_TEXT=1

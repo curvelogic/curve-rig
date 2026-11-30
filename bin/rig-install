@@ -116,7 +116,9 @@ jq --arg hook "$HOOK" --arg guard "$GUARD" --arg home "$RIG_HOME" \
     )
     | if $merge == "1" then
         .permissions.allow |= add_once([ "Bash(gh pr merge:*)",
-                                         "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=* -f sha=*)",
+                                         "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=merge -f sha=*)",
+                                         "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=squash -f sha=*)",
+                                         "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=rebase -f sha=*)",
                                          "mcp__github__merge_pull_request",
                                          "Bash(git push origin --delete:*)" ])
         | .permissions.deny |= add_once([ "Bash(gh pr merge *--admin*)" ])

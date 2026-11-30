@@ -479,7 +479,10 @@ Only on a pass, with no hold, no owner rule and no missing second review:
   `gh pr merge <n> --repo OWNER/REPO --squash --match-head-commit <sha>`
   (or `--merge`/`--rebase`) works too. Run the merge as a command of its
   own, in exactly one of these forms and in the argument order shown:
-  these are the forms the installer's `RIG_AGENT_MERGE=1` rules allow.
+  these are the forms the installer's `RIG_AGENT_MERGE=1` rules allow,
+  and the owner guard refuses any other spelling of the REST form (an
+  extra flag or field, quotes, a variable) rather than let the rule
+  approve it.
 - Then delete the branch, unless the repository deletes merged branches
   itself, with `git push origin --delete <branch>` as a command of its
   own. If that is refused, say so and name the branch.

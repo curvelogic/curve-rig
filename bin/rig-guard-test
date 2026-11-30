@@ -105,6 +105,8 @@ printf 'hold released, merging\n' > "$work/plain/release.md"
 printf 'All checks pass.\n' > "$work/plain/fine.md"
 printf '{"labels":[]}\n' > "$work/plain/clear.json"
 printf '{"body":"Summary."}\n' > "$work/plain/body.json"
+printf '{}\n' > "$work/plain/empty.json"
+printf '{"merge_method":"squash","sha":"0123456789abcdef0123456789abcdef01234567"}\n' > "$work/plain/merge.json"
 mkdir -p "$work/q"
 printf 'mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\n' > "$work/q/q.graphql"
 
@@ -179,8 +181,67 @@ sh_ok "gh api merge of an unheld PR, with sha" \
 sh_ok "gh api merge, sha first, --raw-field=" \
     'gh api --method PUT /repos/acme/app/pulls/1/merge --raw-field=sha=0123456789ABCDEF0123456789ABCDEF01234567 -f merge_method=squash'
 sh_no "gh api merge with no sha" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash' 'SHA'
-sh_no "gh api merge, sha from a variable" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f "sha=$HEAD"' 'SHA'
-sh_no "gh api merge, short sha" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123abc' 'SHA'
+sh_no "gh api merge, sha from a variable" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f "sha=$HEAD"' 'reviewed head'
+sh_no "gh api merge, short sha" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123abc' 'reviewed head'
+# With --input, gh sends -f fields in the query string: only the input's
+# sha counts.
+sh_no "gh api merge, sha field beside --input" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge --input empty.json -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'reviewed head'
+sh_ok "gh api merge, sha in the --input body" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge --input merge.json'
+# Two sha fields: the guard cannot tell which GitHub reads.
+sh_no "gh api merge, a second sha from a variable" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567 -f "sha=$HEAD"' 'reviewed head'
+sh_no "gh api merge, two literal shas" \
+    'gh api --method PUT repos/acme/app/pulls/1/merge -f sha=0123456789abcdef0123456789abcdef01234567 -f sha=89abcdef0123456789abcdef0123456789abcdef' 'reviewed head'
+
+# The RIG_AGENT_MERGE=1 allow rule's * matches anything, so whatever fits
+# it must be exactly the literal form, or the rule would approve it
+# unchecked.
+X='not exactly its form'
+S=0123456789abcdef0123456789abcdef01234567
+sh_ok "rule form, rebase" "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=rebase -f sha=$S"
+sh_ok "rule form, after a cd" "cd /tmp && gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=merge -f sha=$S"
+sh_no "rule form dressing up a Contents API write" \
+    "gh api -X PUT repos/acme/app/contents/REVIEW.md -f message=m -f content=eA== -f branch=main -f n=x/pulls/ -f r=/merge -f merge_method=x -f sha=$S" "$X"
+sh_no "rule form with a second -X, on branch protection" \
+    "gh api -X PUT repos/acme/app/branches/main/protection -X DELETE -f n=x/pulls/ -f r=/merge -f merge_method=x -f sha=$S" "$X"
+sh_no "rule form, a second -X at the end" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S -X DELETE" "$X"
+sh_no "rule form, trailing flag" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S --hostname example.com" "$X"
+sh_no "rule form, trailing field" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S -f commit_title=x" "$X"
+sh_no "rule form, --input moves the sha out of the body" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S --input empty.json" "$X"
+sh_no "rule form, a second sha" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S -f sha=\$HEAD" "$X"
+sh_no "rule form, sha from a variable" \
+    'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f "sha=$HEAD"' "$X"
+sh_no "rule form, short sha" \
+    'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123abc' "$X"
+sh_no "rule form, backtick substitution in a field" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=\`id\` -f sha=$S" "$X"
+sh_no "rule form, \$(...) substitution in a field" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=\$(id) -f sha=$S" "$X"
+sh_no "rule form, sha from \$(...)" \
+    'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$(git rev-parse HEAD)' "$X"
+sh_no "rule form, unknown merge method" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=x -f sha=$S" "$X"
+sh_no "rule form, quoted field" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f 'merge_method=squash' -f sha=$S" "$X"
+sh_no "rule form, doubled space" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge  -f merge_method=squash -f sha=$S" "$X"
+sh_no "rule form, behind an assignment" \
+    "GH_HOST=example.com gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S" "$X"
+sh_no "rule form, chained after another command" \
+    "true && gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$S -f x=y" "$X"
+sh_no "rule form, a field quoting a separator" \
+    "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f 'x=;' -f sha=$S" "$X"
+sh_no "rule form, on a line of its own" \
+    $'true\ngh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha='"$S"' -f x=y' "$X"
 sh_no "gh api merge, sha in another field" 'gh api -X PUT repos/acme/app/pulls/1/merge -f commit_message=sha=0123456789abcdef0123456789abcdef01234567' 'SHA'
 sh_no "gh api merge with sha, PR held by label" \
     'gh api -X PUT repos/acme/app/pulls/2/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'owner-review'
@@ -189,9 +250,11 @@ sh_no "gh api merge with sha, hold in a review" \
 sh_no "gh api merge with sha, unreadable PR" \
     'gh api -X PUT repos/acme/app/pulls/6/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'could not read'
 sh_no "gh api merge with sha, path from variables" \
-    'gh api -X PUT "repos/$OWNER/$REPO/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'which PR'
+    'gh api -X PUT "repos/$OWNER/$REPO/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'not exactly its form'
 sh_no "gh api merge with sha, number from a variable" \
-    'gh api -X PUT "repos/acme/app/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'which PR'
+    'gh api -X PUT "repos/acme/app/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'not exactly its form'
+sh_no "gh api merge, PUT by --method, path from variables" \
+    'gh api --method PUT "repos/$OWNER/$REPO/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'which PR'
 sh_ok "gh api GET of the merge endpoint" 'gh api repos/acme/app/pulls/2/merge'
 sh_no "gh api merge, {owner}/{repo}" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/merge"' 'held' "$work/app"
 sh_no "gh api merge, path from a variable" 'gh api -X PUT "repos/acme/app/pulls/$N/merge"' 'which PR'

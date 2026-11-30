@@ -92,7 +92,9 @@ once, keeping every rule already there:
   "permissions": {
     "allow": [
       "Bash(gh pr merge:*)",
-      "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=* -f sha=*)",
+      "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=merge -f sha=*)",
+      "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=squash -f sha=*)",
+      "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=rebase -f sha=*)",
       "mcp__github__merge_pull_request",
       "Bash(git push origin --delete:*)"
     ],
@@ -105,16 +107,17 @@ The rules match those commands only, and auto mode still checks
 anything else, so a merge written another way can be refused. In a cloud
 session `gh pr merge` fails anyway (it needs GraphQL, which cloud
 sessions refuse), and the GitHub MCP server is not there, so `rig-review`
-merges through the REST endpoint, in exactly the form the `gh api` rule
-matches, with the reviewed head's SHA:
+merges through the REST endpoint, in exactly the form the `gh api` rules
+match, with the reviewed head's SHA:
 
 ```bash
 gh api -X PUT repos/acme/app/pulls/12/merge -f merge_method=squash -f sha=<40-digit head SHA>
 ```
 
 GitHub refuses the merge if the head has moved, and the owner guard
-refuses a merge PUT without a literal `sha`. It then deletes the branch
-with `git push origin --delete` as a separate command.
+refuses a merge PUT without a single literal `sha` in the body it sends.
+`rig-review` then deletes the branch with `git push origin --delete` as
+a separate command.
 
 - **Scope.** The rules reach only sessions in an environment whose setup
   script sets the variable. They are user-level settings in that
@@ -134,10 +137,17 @@ with `git push origin --delete` as a separate command.
   invocation, not a security boundary
   ([permissions → What a Bash rule doesn't match](https://code.claude.com/docs/en/permissions#what-a-bash-rule-doesnt-match)).
   The REST merge has no `--admin`.
-- **The `gh api` rule is wider than it looks.** Its `*` wildcards match
-  spaces too, so it also matches a longer `gh api` command that merely
-  contains a merge path and the two fields. The owner guard still checks
-  every `gh api` call the rule lets through.
+- **The `gh api` rules are wider than they look, so the owner guard
+  narrows them.** A rule's `*` matches anything, spaces and flags
+  included, so on its own the rule would also approve a longer command,
+  such as a Contents API write or a second `-X`, dressed up with a merge
+  path and the two fields; the settings syntax has nothing narrower. The
+  owner guard refuses any command, or part of a chained one, that fits a
+  rule but is not exactly
+  `gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=<40 hex digits>`
+  (or `merge` or `rebase`): one `-X`, no other flags or fields, no
+  `--input`, quotes, variables or substitutions. What does pass is
+  checked for holds like any merge.
 - **Auto mode honours them.** Rules matching an action resolve before
   the classifier runs; auto mode suspends only broad rules that grant
   arbitrary code execution, such as `Bash(*)`, and keeps narrow ones like
@@ -163,8 +173,12 @@ part agents could get wrong. It refuses:
   the GitHub MCP merge and auto-merge tools; and, since they name no PR
   to check, the Merges API and any GraphQL merge mutation;
 - a REST merge (a PUT to `pulls/N/merge`) that does not carry the
-  reviewed head's SHA as a literal 40-digit `sha` field, since without it
-  GitHub merges whatever the head now is;
+  reviewed head's SHA as a single literal 40-digit `sha` field in the
+  body it sends (with `--input`, gh sends `-f` fields in the query
+  string), since without it GitHub merges whatever the head now is;
+- any command, or part of a chained one, that fits the
+  `RIG_AGENT_MERGE=1` allow rule for a REST merge but is not exactly its
+  literal form, which that rule would otherwise approve unchecked;
 - taking a hold away: editing or deleting the PR body, comment or review
   that carries the hold line;
 - posting text that reads as a hold release, in a comment, review, PR or
