@@ -1,0 +1,109 @@
+# Reusable rig-review status: turn rig-review's verdict comment on a PR
+# into the `rig-review` commit status on the head it reviewed. Agents
+# never merge and never post statuses: a member's ruleset requires
+# `rig-review` (from GitHub Actions) with its CI, rig-review switches on
+# auto-merge, and GitHub merges. See README, "Merging: GitHub merges".
+#
+# A member calls it from a workflow of its own on the default branch,
+# pinned to a commit of rig:
+#
+#   on:
+#     issue_comment:
+#       types: [created]
+#   permissions: {}
+#   jobs:
+#     status:
+#       uses: curvelogic/curve-rig/.github/workflows/review-status.yml@<sha>
+#       with:
+#         rig-ref: <the same sha>
+#         reviewer: <the login agents act as>
+#       permissions:
+#         statuses: write
+#         pull-requests: read
+#         issues: read
+#
+# The comment is read as data: nothing from the PR is checked out or run.
+
+name: rig-review status
+
+on:
+  workflow_call:
+    inputs:
+      rig-ref:
+        description: >-
+          Full commit SHA of curve-rig whose script posts the status — the
+          same SHA the caller's `uses:` line pins.
+        required: true
+        type: string
+      reviewer:
+        description: >-
+          The login agents act as. Only a verdict comment from it counts.
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  status:
+    # Only a new comment on a PR, from the reviewer's login, naming a
+    # verdict. The script checks all of it again.
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.action == 'created' &&
+      github.event.issue.pull_request &&
+      github.event.comment.user.login == inputs.reviewer &&
+      contains(github.event.comment.body, 'rig-review-verdict')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+      pull-requests: read
+      issues: read
+    # One run per PR at a time, in order: the latest verdict wins.
+    concurrency:
+      group: rig-review-status-${{ github.repository }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Check inputs
+        env:
+          RIG_REF: ${{ inputs.rig-ref }}
+        run: |
+          [[ "$RIG_REF" =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::rig-ref must be a full commit SHA"; exit 1; }
+
+      - name: Check out rig
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: curvelogic/curve-rig
+          ref: ${{ inputs.rig-ref }}
+          path: rig
+          fetch-depth: 0
+          persist-credentials: false
+
+      # GitHub serves a fork's commits from the upstream repository too, so
+      # a SHA that checks out is not necessarily rig's. Run only a commit on
+      # rig's main.
+      - name: Check rig-ref is on rig's main
+        run: |
+          git -C rig merge-base --is-ancestor HEAD refs/remotes/origin/main ||
+            { echo "::error::rig-ref is not a commit on curve-rig's main"; exit 1; }
+
+      # The comment is untrusted text: it reaches the script only through
+      # the environment, and nothing in this step's output is taken as a
+      # workflow command.
+      - name: Post the rig-review status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RIG_REPO: ${{ github.repository }}
+          RIG_PR: ${{ github.event.issue.number }}
+          RIG_COMMENTER: ${{ github.event.comment.user.login }}
+          RIG_REVIEWER: ${{ inputs.reviewer }}
+          RIG_COMMENT_BODY: ${{ github.event.comment.body }}
+          RIG_COMMENT_URL: ${{ github.event.comment.html_url }}
+        run: |
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          rc=0
+          rig/bin/rig-review-status || rc=$?
+          echo "::$token::"
+          exit "$rc"

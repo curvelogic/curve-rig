@@ -6,13 +6,20 @@
 # first-hand in a session's chat, or merges a PR themselves. This hook
 # refuses the tool calls that would let an agent stand in for the owner:
 #
-#   - merging a held PR: one labelled `owner-review`, or whose body,
-#     comments or reviews carry a "Do not merge — owner review" line
-#     (unquoted: a quoted mention of it is not a hold). Covers
-#     `gh pr merge`, `gh api` and curl calls to a merge or auto-merge
-#     endpoint, GraphQL merge mutations, and the GitHub MCP merge and
-#     auto-merge tools; and, since it lands a branch with no PR to check,
-#     the Merges API;
+#   - merging: agents never merge, GitHub does (README, "Merging: GitHub
+#     merges"). Every merge route is refused: `gh pr merge`, `gh api` and
+#     curl calls to a merge endpoint, GraphQL merge and auto-merge
+#     mutations, the GitHub MCP merge and auto-merge tools, and the Merges
+#     API. Two shapes are let through, each only for a PR that is
+#     readable and not held (labelled `owner-review`, or whose body,
+#     comments or reviews carry a "Do not merge — owner review" line,
+#     unquoted: a quoted mention of it is not a hold):
+#       · switching on auto-merge, `PUT repos/O/R/pulls/N/ccr/auto_merge`;
+#       · a PR comment carrying a pass verdict line
+#         (`<!-- rig-review-verdict pass <sha> -->`), which a member's
+#         workflow turns into the `rig-review` status;
+#   - posting a commit status or check run: the `rig-review` status comes
+#     from that workflow, never from an agent;
 #   - taking a hold away so the PR can then be merged: editing or deleting
 #     the body, comment or review that carries the hold line;
 #   - posting a hold release ("hold released" and close variants) in a
@@ -138,6 +145,29 @@ check_merge() {
     [ -z "$why" ] || refuse "$1/$2#$3 is held for the owner: $why. $HELD_ADVICE"
 }
 
+# Agents never merge: GitHub merges once the required checks, the
+# `rig-review` status among them, pass.
+NO_MERGE="agents never merge; GitHub does, once a PR's required checks and its \`rig-review\` status pass. To have a passed PR merged, post the verdict comment with its verdict line and switch on auto-merge: gh api -X PUT repos/OWNER/REPO/pulls/<number>/ccr/auto_merge -f merge_method=squash. Otherwise leave the merge to the owner."
+no_merge() { refuse "this merges a PR or a branch, so it is refused: $NO_MERGE"; }
+NO_STATUS="this posts a commit status or check run, so it is refused. The \`rig-review\` status comes from the member's review-status workflow, from the reviewer's verdict comment; agents post no statuses."
+
+# A verdict line, or anything that might pass for one: a line naming the
+# verdict marker that is not exactly a wait or fail verdict. A pass is
+# held to what a merge would be (check_merge); a wait or fail line blocks
+# a merge, so it needs no check.
+VERDICT_TOKEN='rig-review-verdict'
+VERDICT_SAFE_RE='^<!-- rig-review-verdict (wait|fail) [0-9a-f]{40}( [A-Za-z0-9._-]{1,40})? -->$'
+needs_verdict_check() {   # $1 text
+    local l
+    grep -qiF "$VERDICT_TOKEN" <<<"$1" || return 1
+    while IFS= read -r l; do
+        l="${l%$'\r'}"
+        grep -qE "$VERDICT_SAFE_RE" <<<"$l" || return 0
+    done < <(grep -iF "$VERDICT_TOKEN" <<<"$1")
+    return 1
+}
+VERDICT_WHERE="a pass verdict line is posted only as a new comment on one PR (gh pr comment <number> --repo OWNER/REPO --body-file FILE, or POST repos/OWNER/REPO/issues/<number>/comments), so it is refused. Elsewhere, refer to it without naming its marker."
+
 # Refuse unless issue or PR $1/$2#$3 is readable and not labelled.
 check_label_kept() {
     local st=0
@@ -209,7 +239,7 @@ check_no_comment_holds() {
 if [[ "$tool" == mcp__* ]]; then
     op="$(lower "${tool##*__}")"
     case "$op" in
-        *comment*|*review*|*pull_request*|*issue*|*merge*|*label*) ;;
+        *comment*|*review*|*pull_request*|*issue*|*merge*|*label*|*status*|*check_run*) ;;
         *) exit 0 ;;
     esac
     relevant=1
@@ -220,21 +250,28 @@ if [[ "$tool" == mcp__* ]]; then
     method="$(lower "$(get .method)")"
 
     case "$op" in
-        merge_pull_request|enable_pr_auto_merge|*merge_pull_request*|*auto_merge*|*merge_branch*)
-            case "$op" in disable_*) exit 0 ;; esac
-            case "$op" in *merge_branch*) refuse "$tool merges a branch without a PR the guard can check, so it is refused. Merge through the PR." ;; esac
-            if [ -z "$owner" ] || [ -z "$repo" ] || ! [[ "$number" =~ ^[0-9]+$ ]]; then
-                refuse "could not tell which PR $tool merges (owner, repo and pullNumber), so it is refused."
-            fi
-            check_merge "$owner" "$repo" "$number" ;;
+        *merge*)
+            case "$op" in disable_*|get_*|list_*|search_*|*_read|read_*) ;; *) no_merge ;; esac ;;
     esac
 
     case "$op" in
         get_*|list_*|search_*|*_read|read_*) exit 0 ;;
     esac
 
+    case "$op" in *status*|*check_run*) refuse "$NO_STATUS" ;; esac
+
     # Text it would post: every string in the input.
-    check_text "$(printf '%s' "$ti" | jq -r '[.. | strings] | join("\n")')"
+    posted="$(printf '%s' "$ti" | jq -r '[.. | strings] | join("\n")')"
+    check_text "$posted"
+    if needs_verdict_check "$posted"; then
+        case "$op" in
+            add_issue_comment|*create_issue_comment*) ;;
+            *) refuse "$VERDICT_WHERE" ;;
+        esac
+        [ -n "$owner" ] && [ -n "$repo" ] && [[ "$number" =~ ^[0-9]+$ ]] \
+            || refuse "could not tell which PR $tool comments on, so its verdict line is refused."
+        check_merge "$owner" "$repo" "$number"
+    fi
 
     # Edits that could take a hold line away.
     body="$(printf '%s' "$ti" | jq -r 'if has("body") then .body // "" | tostring else empty end')"
@@ -367,6 +404,18 @@ done
 for w in ${nested[@]+"${nested[@]}"}; do
     WORDS+=("$SEP"); tokenize "$w"
 done
+# And a command substitution inside a word ("$(gh pr merge 1)", or in
+# backticks), which runs even in double quotes. One in single quotes, which
+# does not run, is split as well: the guard errs towards refusing.
+subst=()
+for w in ${WORDS[@]+"${WORDS[@]}"}; do
+    # shellcheck disable=SC2016 # a literal $( and backtick
+    case "$w" in *'$('*|*'`'*) subst+=("$w") ;; esac
+done
+for w in ${subst[@]+"${subst[@]}"}; do
+    w="${w//\$(/$'\n'}"; w="${w//\`/$'\n'}"; w="${w//)/$'\n'}"
+    WORDS+=("$SEP"); tokenize "$w"
+done
 
 heredoc=0
 case "$cmd" in *'<<'*) heredoc=1 ;; esac
@@ -441,6 +490,10 @@ payload_of() {
 }
 POSTS_TEXT=0
 MERGE_CHECKED=0
+# Calls that post or change something, and the new PR comments among them
+# (for a verdict line, which must be the one and only such call).
+POSTERS=0
+VERDICT_TARGETS=()
 
 # The body a REST call sends, apart from its other fields (a title, say):
 # PAY_HAS_BODY=1 once one is seen, its text in PAY_BODY. A payload that is
@@ -491,7 +544,7 @@ resolve_pr() {   # $1 selector, $2 refusal, $3 --repo value
 
 # gh pr|issue SUB ARGS...: merges, body and comment edits, label removal.
 gh_pr() {
-    local kind="$1" sub="$2" repo="" sel="" body="" has_body=0 edit_last=0 w v
+    local kind="$1" sub="$2" repo="" sel="" body="" has_body=0 edit_last=0 disable_auto=0 w v
     shift 2
     while [ "$#" -gt 0 ]; do
         w="$1"; shift; v=""
@@ -508,12 +561,15 @@ gh_pr() {
             -b|--body) has_body=1; body="$body${1:-}"; shift || true ;;
             --body=*) has_body=1; body="$body${w#*=}" ;;
             --edit-last|--delete-last) edit_last=1 ;;
+            --disable-auto) disable_auto=1 ;;
             --remove-label) v="${1:-}"; shift || true ;;
             --remove-label=*) v="${w#--remove-label=}" ;;
             -t|--title|--subject|--match-head-commit|-A|--author-email|-a|--assignee|-l|--label|--add-label|\
             -m|--milestone|-B|--base|-H|--head|-r|--reviewer|-p|--project|-c|--comment|--add-assignee|\
             --remove-assignee|--add-reviewer|--remove-reviewer|--add-project|--remove-project|-T|--template|--reason)
                 [ "$sub" = merge ] && [ "$w" = -r ] && continue   # gh pr merge -r is --rebase
+                # gh pr review -c and -r are --comment and --request-changes.
+                [ "$sub" = review ] && case "$w" in -c|--comment|-r) true ;; *) false ;; esac && continue
                 shift || true ;;
             -*) ;;
             *) [ -n "$sel" ] || sel="$w" ;;
@@ -525,8 +581,9 @@ gh_pr() {
     case "$sub" in
         merge)
             [ "$kind" = pr ] || return 0
-            resolve_pr "$sel" "could not tell which PR this merges, so it is refused. Name it by number with its repository: gh pr merge <number> --repo OWNER/REPO." "$repo"
-            check_merge "$PO" "$PRR" "$PN"; MERGE_CHECKED=1 ;;
+            MERGE_CHECKED=1
+            # Only turning auto-merge off, which merges nothing, passes.
+            [ "$disable_auto" = 1 ] || no_merge ;;
         edit)
             if [ "$has_body" = 1 ]; then
                 resolve_pr "$sel" "could not tell which PR or issue this edits the body of, so it is refused. Name it by number with --repo OWNER/REPO." "$repo"
@@ -537,6 +594,9 @@ gh_pr() {
             if [ "$edit_last" = 1 ]; then
                 resolve_pr "$sel" "could not tell which PR or issue's comment this edits or deletes, so it is refused. Name it by number with --repo OWNER/REPO." "$repo"
                 check_no_comment_holds "$PO" "$PRR" "$PN"
+                VERDICT_TARGETS+=("edit")
+            else
+                VERDICT_TARGETS+=("gh${SEP}$sel${SEP}$repo")
             fi ;;
     esac
     return 0
@@ -598,7 +658,7 @@ gh_api() {
     done
     [ -n "$method" ] || { if [ "$fields" = 1 ]; then method=POST; else method=GET; fi; }
     method="$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')"
-    [ "$method" = GET ] || POSTS_TEXT=1
+    [ "$method" = GET ] || { POSTS_TEXT=1; POSTERS=$((POSTERS + 1)); }
     path="${path#/}"; path="${path#https://api.github.com/}"
     api_path_rules "$method" "$path" "$text" "$bad"
     if [ "$path" = graphql ]; then POSTS_TEXT=1; fi
@@ -607,6 +667,8 @@ gh_api() {
 # What a REST call of METHOD to PATH may do, for gh api and curl alike.
 api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is unreadable
     local m="$1" p="${2%%\?*}" t="$3" o r n id lp rr
+    # GitHub reads repos/a//b as repos/a/b.
+    while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
     p="${p%/}"; lp="$(lower "$p")"
     [[ "$p" =~ ^repos/ ]] || return 0
     if [[ "$lp" =~ ^repos/[^/]+/[^/]+/(pulls/[^/]+/(.*/)?[^/]*merge[^/]*|merges)$ ]]; then MERGE_CHECKED=1; fi
@@ -615,19 +677,26 @@ api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is u
     read -r o r <<<"$rr"
     unreadable() { [ "$4" != 1 ] || refuse "this sends a payload the guard cannot read, to $p, so it is refused. Write the file first, in a separate step, or pass the text inline."; }
 
-    # Merges: the merge and auto-merge endpoints of a PR, and the Merges
-    # API, which lands a branch with no PR to check.
-    if [[ "$lp" =~ ^repos/[^/]+/[^/]+/pulls/[^/]+/(.*/)?[^/]*merge[^/]*$ ]]; then
+    # Merges: every merge endpoint of a PR and the Merges API are refused.
+    # Only auto-merge, switched on (PUT) for an unheld PR or off (DELETE),
+    # through the cloud proxy's route, passes.
+    if [[ "$lp" =~ ^repos/[^/]+/[^/]+/(pulls/[^/]+/(.*/)?[^/]*merge[^/]*|merges)$ ]]; then
         MERGE_CHECKED=1
-        [ "$m" = DELETE ] && return 0   # turning auto-merge off
-        [[ "$p" =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/ ]] \
-            || refuse "could not tell which PR this merges, so it is refused. Use gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP merge tool."
-        check_merge "$o" "$r" "${BASH_REMATCH[1]}"
-        return 0
+        if [[ "$p" =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/ccr/auto_merge$ ]]; then
+            case "$m" in
+                DELETE) return 0 ;;
+                PUT) check_merge "$o" "$r" "${BASH_REMATCH[1]}"; return 0 ;;
+            esac
+        fi
+        no_merge
     fi
-    if [[ "$lp" =~ ^repos/[^/]+/[^/]+/merges$ ]]; then
-        MERGE_CHECKED=1
-        refuse "this merges a branch through the Merges API, with no PR the guard can check, so it is refused. Merge through the PR."
+    # Commit statuses and check runs.
+    if [[ "$lp" =~ ^repos/[^/]+/[^/]+/(statuses|check-runs|check-suites)(/|$) ]]; then
+        refuse "$NO_STATUS"
+    fi
+    # A new PR or issue comment: where a verdict line may go.
+    if [[ "$p" =~ ^repos/[^/]+/[^/]+/issues/([0-9]+)/comments$ ]] && [ "$m" = POST ]; then
+        VERDICT_TARGETS+=("api${SEP}$o${SEP}$r${SEP}${BASH_REMATCH[1]}")
     fi
     # Labels.
     if [[ "$lp" =~ ^repos/[^/]+/[^/]+/(issues/[^/]+/)?labels/$LABEL$ ]]; then
@@ -700,7 +769,7 @@ web_call() {
     done
     [ -n "$method" ] || method=POST   # cannot tell from flags alone; assume a write
     method="$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')"
-    [ "$method" = GET ] || POSTS_TEXT=1
+    [ "$method" = GET ] || { POSTS_TEXT=1; POSTERS=$((POSTERS + 1)); }
     for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/repos/[^[:space:]"#]+' || true); do
         api_path_rules "$method" "${p#api.github.com/}" "$text" "$bad"
     done
@@ -743,7 +812,8 @@ while [ "$i" -lt "$nw" ]; do
                         case "$a" in
                             pr|issue)
                                 case "$s" in
-                                    comment|review|create|edit|close|reopen|merge|lock) POSTS_TEXT=1 ;;
+                                    comment|review|create|edit|close|reopen|merge|lock)
+                                        POSTS_TEXT=1; POSTERS=$((POSTERS + 1)) ;;
                                 esac
                                 gh_pr "$a" "$s" ${args[@]+"${args[@]}"} ;;
                             label) gh_label "$s" ${args[@]+"${args[@]}"} ;;
@@ -783,12 +853,25 @@ if [ "$MERGE_CHECKED" = 0 ] \
     && grep -qE 'pulls/[^[:space:]]*/[^[:space:]/]*merge([^[:alnum:]_]|$)|/merges([^[:alnum:]_]|$)' <<<"$cmd"; then
     case "$cmd" in
         *gh*|*api.github*|*curl*|*wget*)
-            refuse "could not tell which PR this merges, so it is refused. Use gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP merge tool." ;;
+            refuse "could not tell which PR this merges or switches auto-merge on for, so it is refused. $NO_MERGE" ;;
     esac
 fi
 
 if [ "$POSTS_TEXT" = 1 ]; then
     check_text "$all_text"
+    # A pass verdict line arms a merge: it must be the only thing this
+    # command posts, as a new comment on one PR that is not held.
+    if needs_verdict_check "$all_text"; then
+        [ "$POSTERS" = 1 ] && [ "${#VERDICT_TARGETS[@]}" = 1 ] || refuse "$VERDICT_WHERE"
+        IFS="$SEP" read -r vk v1 v2 v3 <<<"${VERDICT_TARGETS[0]}"
+        case "$vk" in
+            gh)
+                resolve_pr "$v1" "could not tell which PR this comments on, so its verdict line is refused. Name it: gh pr comment <number> --repo OWNER/REPO." "$v2"
+                check_merge "$PO" "$PRR" "$PN" ;;
+            api) check_merge "$v1" "$v2" "$v3" ;;
+            *) refuse "$VERDICT_WHERE" ;;
+        esac
+    fi
 fi
 
 relevant=0

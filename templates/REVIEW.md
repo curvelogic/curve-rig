@@ -23,9 +23,11 @@ themselves.
 - Held PRs, and PRs this file or `CLAUDE.md` reserves for the owner, are
   merged by the owner pressing merge. A decision in chat directs a
   session's work; it does not let an agent merge them.
-- Agents never merge a held or owner-reserved PR, never post anything
-  that reads as a hold release, and never remove the `owner-review`
-  label. rig's owner guard, a hook in every session, refuses all three.
+- Agents never merge any PR: GitHub merges one `rig-review` has passed,
+  once its required checks pass. Agents never pass a held or
+  owner-reserved PR for merging, never post anything that reads as a
+  hold release, and never remove the `owner-review` label. rig's owner
+  guard, a hook in every session, refuses all of these.
 
 ## Blocking
 
@@ -124,8 +126,10 @@ themselves.
 
 ## Merging
 
-<!-- Merge method (squash or merge commit), and any check after merging:
-     e.g. "watch the deploy job on the merge commit and report its result". -->
+<!-- Merge method (squash or merge commit), which rig-review switches
+     auto-merge on with, and any check after merging, which the session
+     that dispatched the review runs once GitHub has merged: e.g. "watch
+     the deploy job on the merge commit and report its result". -->
 
 Method: squash.
 

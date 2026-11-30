@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# bin/rig-review-status-test — tests for bin/rig-review-status, which turns
+# rig-review's verdict comment into the `rig-review` commit status.
+#
+# Usage: rig-review-status-test
+#
+# Runs the script with a fake gh that serves a PR from fixture files and
+# records the statuses it is asked to post, and checks what is posted (or
+# that nothing is) for each verdict, hold and mismatch. bin/rig-check runs
+# it.
+
+# Comment bodies under test are literal text.
+# shellcheck disable=SC2016,SC1112
+
+set -euo pipefail
+
+RIG_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT="$RIG_HOME/bin/rig-review-status"
+
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work:?}"' EXIT
+
+fails=0
+ok()  { printf 'ok   %s\n' "$1"; }
+bad() { printf 'FAIL %s\n' "$1" >&2; fails=$((fails + 1)); }
+
+# A fake gh: GET of PATH prints $FAKE_GH/<PATH, / as _>.json or fails; a
+# POST to statuses/<sha> appends "sha state context description url" to
+# $FAKE_GH/posted.
+fake="$work/bin"; mkdir -p "$fake"
+cat > "$fake/gh" <<'GH'
+#!/usr/bin/env bash
+[ "${1:-}" = api ] || exit 1
+shift
+method=GET path="" state="" context="" desc="" url=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -X) method="$2"; shift 2 ;;
+        -f)
+            case "$2" in
+                state=*) state="${2#state=}" ;;
+                context=*) context="${2#context=}" ;;
+                description=*) desc="${2#description=}" ;;
+                target_url=*) url="${2#target_url=}" ;;
+            esac
+            shift 2 ;;
+        -*) shift ;;
+        *) path="$1"; shift ;;
+    esac
+done
+if [ "$method" = POST ]; then
+    [ -e "$FAKE_GH/post-fails" ] && { echo "HTTP 403" >&2; exit 1; }
+    case "$path" in
+        repos/acme/app/statuses/*) printf '%s|%s|%s|%s|%s\n' "${path##*/}" "$state" "$context" "$desc" "$url" >> "$FAKE_GH/posted"; exit 0 ;;
+    esac
+    exit 1
+fi
+f="$FAKE_GH/$(printf '%s' "$path" | tr / _).json"
+[ -f "$f" ] || { echo "HTTP 404" >&2; exit 1; }
+cat "$f"
+GH
+chmod +x "$fake/gh"
+export FAKE_GH="$work/gh"
+
+HEAD=1111111111111111111111111111111111111111
+OLD=2222222222222222222222222222222222222222
+URL=https://github.com/acme/app/pull/1#issuecomment-1
+
+# fixture STATE LABELS BODY [COMMENTS REVIEWS REVIEW_COMMENTS]: PR 1.
+fixture() {
+    rm -rf "$FAKE_GH"; mkdir -p "$FAKE_GH"
+    local b="$FAKE_GH/repos_acme_app"
+    jq -n --arg s "$1" --arg h "$HEAD" '{state: $s, head: {sha: $h}}' > "${b}_pulls_1.json"
+    jq -n --argjson l "$2" --arg body "$3" '{labels: $l, body: $body}' > "${b}_issues_1.json"
+    printf '%s\n' "${4:-[]}" > "${b}_issues_1_comments.json"
+    printf '%s\n' "${5:-[]}" > "${b}_pulls_1_reviews.json"
+    printf '%s\n' "${6:-[]}" > "${b}_pulls_1_comments.json"
+}
+
+# run BODY [COMMENTER]: exit status in $st, posted statuses in $posted.
+run() {
+    st=0
+    env -i FAKE_GH="$FAKE_GH" PATH="$fake:$PATH" HOME="$work" RIG_REPO=acme/app RIG_PR=1 \
+        RIG_COMMENTER="${2:-agent}" RIG_REVIEWER=Agent RIG_COMMENT_URL="$URL" \
+        RIG_COMMENT_BODY="$1" "$SCRIPT" >"$work/out" 2>&1 || st=$?
+    posted="$(cat "$FAKE_GH/posted" 2>/dev/null || true)"
+    rm -f "$FAKE_GH/posted"
+}
+posts() {   # $1 what, $2 body, $3 expected "state|description", [$4 commenter]
+    run "$2" "${4:-}"
+    if [ "$st" = 0 ] && [ "$posted" = "$HEAD|${3%%|*}|rig-review|${3#*|}|$URL" ]; then ok "$1"
+    else bad "$1 (exit $st, posted '$posted': $(cat "$work/out"))"; fi
+}
+nothing() {   # $1 what, $2 body, $3 expected exit status, [$4 commenter]
+    run "$2" "${4:-}"
+    if [ "$st" = "$3" ] && [ -z "$posted" ]; then ok "$1"
+    else bad "$1 (exit $st, posted '$posted': $(cat "$work/out"))"; fi
+}
+
+line() { printf '<!-- rig-review-verdict %s %s%s -->' "$1" "$2" "${3:+ $3}"; }
+review() { printf 'rig-review round 1: %s at %s\n\nFindings.\n\n%s\n' "$1" "$HEAD" "$2"; }
+
+# --- Verdicts on an unheld PR ----------------------------------------------
+
+fixture open '[{"name":"bug"}]' 'A change.' '[{"body":"Looks fine."}]'
+posts "pass → success" "$(review pass "$(line pass "$HEAD")")" 'success|passed'
+posts "pass with a class" "$(review pass "$(line pass "$HEAD" docs-only)")" 'success|passed: docs-only'
+posts "pass, CRLF line endings" "$(review pass "$(line pass "$HEAD")" | sed 's/$/\r/')" 'success|passed'
+posts "wait → pending" "$(review pass "$(line wait "$HEAD" owner)")" 'pending|awaiting the owner: owner'
+posts "wait, second review due" "$(line wait "$HEAD" second-review)" 'pending|awaiting the owner: second-review'
+posts "fail → failure" "$(review 'send back' "$(line fail "$HEAD" send-back)")" 'failure|not passed: send-back'
+posts "the reviewer's login in another case" "$(line pass "$HEAD")" 'success|passed' AGENT
+
+# --- Nothing posted ----------------------------------------------------------
+
+nothing "another account's comment" "$(line pass "$HEAD")" 0 someone
+nothing "no verdict line" "$(review pass 'No marker here.')" 0
+nothing "empty comment" '' 0
+nothing "the verdict for an old head" "$(line pass "$OLD")" 0
+nothing "two verdict lines" "$(line wait "$HEAD")"$'\n'"$(line pass "$HEAD")" 0
+nothing "a verdict line inside other text" "Note: $(line pass "$HEAD")" 0
+nothing "a verdict line in backticks" "\`$(line pass "$HEAD")\`" 0
+nothing "an unknown verdict" "$(line merge "$HEAD")" 0
+nothing "a short SHA" "$(line pass 1111111)" 0
+nothing "an upper-case SHA" "$(line pass "$(tr 1 A <<<"$HEAD")")" 0
+nothing "a note with a space" '<!-- rig-review-verdict pass '"$HEAD"' two words -->' 0
+nothing "a note with a quote" '<!-- rig-review-verdict pass '"$HEAD"' a"b -->' 0
+fixture closed '[]' 'A change.'
+nothing "a closed PR" "$(line pass "$HEAD")" 0
+
+# --- Holds turn a pass into pending ----------------------------------------
+
+fixture open '[{"name":"Owner-Review"}]' 'A change.'
+posts "pass on a labelled PR" "$(line pass "$HEAD")" 'pending|passed, but labelled owner-review'
+fixture open '[]' $'Summary.\n\nDo not merge — owner review.'
+posts "pass, hold in the body" "$(line pass "$HEAD")" 'pending|passed, but held for the owner'
+fixture open '[]' 'A change.' '[{"body":"Do not merge -- owner review: needs a ruling."}]'
+posts "pass, hold in a comment" "$(line pass "$HEAD")" 'pending|passed, but held for the owner'
+fixture open '[]' 'A change.' '[]' '[{"body":"don’t merge: Owner Review"}]'
+posts "pass, hold in a review" "$(line pass "$HEAD")" 'pending|passed, but held for the owner'
+fixture open '[]' 'A change.' '[]' '[]' '[{"body":"Do not merge — owner review"}]'
+posts "pass, hold in a review comment" "$(line pass "$HEAD")" 'pending|passed, but held for the owner'
+fixture open '[]' 'A change.' '[{"body":"No `Do not merge — owner review` hold, and no \"Do not merge — owner review\" either."}]'
+posts "pass, hold line only quoted" "$(line pass "$HEAD")" 'success|passed'
+fixture open '[{"name":"Owner-Review"}]' 'A change.'
+posts "fail on a held PR stays failure" "$(line fail "$HEAD")" 'failure|not passed'
+
+# --- Fails closed --------------------------------------------------------
+
+fixture open '[]' 'A change.'
+rm "$FAKE_GH/repos_acme_app_pulls_1_reviews.json"
+nothing "pass, reviews unreadable" "$(line pass "$HEAD")" 1
+fixture open '[]' 'A change.'
+rm "$FAKE_GH/repos_acme_app_pulls_1.json"
+nothing "PR unreadable" "$(line pass "$HEAD")" 1
+fixture open '[]' 'A change.'
+touch "$FAKE_GH/post-fails"
+nothing "the status cannot be posted" "$(line pass "$HEAD")" 1
+st=0
+env -i FAKE_GH="$FAKE_GH" PATH="$fake:$PATH" RIG_REPO='acme/app;x' RIG_PR=1 RIG_COMMENTER=a RIG_REVIEWER=a \
+    RIG_COMMENT_URL="$URL" RIG_COMMENT_BODY="$(line pass "$HEAD")" "$SCRIPT" >/dev/null 2>&1 || st=$?
+if [ "$st" = 1 ]; then ok "a malformed repository"; else bad "a malformed repository (exit $st)"; fi
+st=0
+env -i FAKE_GH="$FAKE_GH" PATH="$fake:$PATH" RIG_REPO=acme/app RIG_PR=1 RIG_COMMENTER=a \
+    RIG_COMMENT_URL="$URL" RIG_COMMENT_BODY="$(line pass "$HEAD")" "$SCRIPT" >/dev/null 2>&1 || st=$?
+if [ "$st" = 1 ]; then ok "no reviewer login"; else bad "no reviewer login (exit $st)"; fi
+
+echo
+if [ "$fails" -gt 0 ]; then echo "rig-review-status-test: $fails failed" >&2; exit 1; fi
+echo "rig-review-status-test: ok"

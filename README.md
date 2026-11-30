@@ -16,9 +16,10 @@ deploy pipelines for the apps themselves live elsewhere.
 | `hooks/session-start.sh` | Provisions every trusted repo in the session: runs its `.rig/setup.sh`, installs pinned `bd`/`dolt`, materialises the beads store. |
 | `bin/rig-relay` | The beads relay: a session stages its beads writes as a file and pushes it on an inbox branch; a member's workflow applies it. |
 | `.github/workflows/beads-relay.yml` | The relay's reusable workflow, called by each beads-using member. |
+| `.github/workflows/review-status.yml` | Turns `rig-review`'s verdict comment into the `rig-review` commit status GitHub merges on (*Merging: GitHub merges*). |
 | `lib/` | Shell functions repos can source from their own `.rig/setup.sh`; `lib/pins.sh` pins every download. |
 | `plugins/rig/` | The Claude Code plugin: skills, agents and the owner guard, for local sessions. |
-| `plugins/rig/hooks/owner-guard.sh` | A PreToolUse hook that refuses to merge a held PR, post a hold release or remove the `owner-review` label (*The owner guard*). |
+| `plugins/rig/hooks/owner-guard.sh` | A PreToolUse hook that refuses every agent merge and status, a pass verdict or auto-merge on a held PR, a hold release, and removing the `owner-review` label (*The owner guard*). |
 | `templates/` | Skeletons for a member repo's `CLAUDE.md` and `REVIEW.md`. |
 | `docs/design.md` | Why it is shaped like this — read before changing delivery. |
 
@@ -73,67 +74,142 @@ stays. A user's CLAUDE.md takes precedence over the default attribution
 guidance. The rule's text is `templates/user-CLAUDE.md`; on a machine
 without the installer, add it to `~/.claude/CLAUDE.md` by hand.
 
-### Letting agents merge (opt-in)
+### Merging: GitHub merges
 
-In auto mode a session's permission check refuses `gh pr merge` and
-branch deletion, so even a PR that a repository's `REVIEW.md` lets an
-agent merge, and that `rig-review` has passed, falls to the owner. Run the
-installer with `RIG_AGENT_MERGE=1` to change that for the environment:
+No agent merges a PR. `rig-review` records its verdict, and GitHub merges
+on it:
 
-```bash
-RIG_AGENT_MERGE=1 "$RIG_HOME/bin/rig-install" --trusted-owners acme
-```
+1. Every verdict comment ends with a verdict line,
+   `<!-- rig-review-verdict pass|wait|fail <head SHA> [<note>] -->`
+   (`plugins/rig/agents/rig-review.md` → *Verdict*).
+2. A member workflow calling `.github/workflows/review-status.yml` reads
+   each new comment from the login agents act as. It turns the line into
+   the `rig-review` commit status on that SHA: `success` for `pass`
+   (`pending` if the PR is held), `pending` for `wait`, and `failure` for
+   `fail`. It posts nothing for a SHA that is not the PR's current head
+   (`bin/rig-review-status`).
+3. On a pass that `REVIEW.md` lets agents merge, `rig-review` switches on
+   auto-merge through the cloud session's proxy route
+   (`PUT repos/OWNER/REPO/pulls/<n>/ccr/auto_merge`, with the
+   `merge_method` `REVIEW.md` names).
+4. GitHub merges once the ruleset's required checks pass, `rig-review`
+   among them. A status belongs to its commit, so a push after the
+   verdict leaves the new head without one, and the PR stays unmerged
+   until a new review passes it.
+5. The session that dispatched the review confirms the landing by
+   content, once GitHub has merged (`subscribe_pr_activity`, or its next
+   check), and runs any post-merge check `REVIEW.md` names.
 
-It adds these rules to the user-level `~/.claude/settings.json`, each
-once, keeping every rule already there:
+Who merges what is unchanged: `REVIEW.md` still decides it. A PR the
+owner merges gets a `wait` line, so its status stays `pending`, and the
+owner merges it by hand, bypassing the ruleset.
 
-```json
-{
-  "permissions": {
-    "allow": [
-      "Bash(gh pr merge:*)",
-      "mcp__github__merge_pull_request",
-      "Bash(git push origin --delete:*)"
+The owner guard holds agents to two shapes: the auto-merge switch, and a
+new PR comment carrying a `pass` line. It allows each only for a PR that
+is readable and not held. It refuses every merge route, and any commit
+status or check run an agent tries to post (*The owner guard*). The
+installer writes no permission rules: auto mode's classifier judges both
+shapes like any other command, so no wildcard rule can approve more than
+was meant.
+
+**A member needs, set by the owner:**
+
+- the caller workflow, on its default branch, pinned to a commit of rig
+  on `main`:
+
+  ```yaml
+  # .github/workflows/rig-review-status.yml
+  name: rig-review status
+  on:
+    issue_comment:
+      types: [created]
+  permissions: {}
+  jobs:
+    status:
+      uses: curvelogic/curve-rig/.github/workflows/review-status.yml@<sha>
+      with:
+        rig-ref: <the same sha>
+        reviewer: <the login agents act as>
+      permissions:
+        statuses: write
+        pull-requests: read
+        issues: read
+  ```
+
+- a ruleset on the default branch that requires its CI checks and
+  `rig-review`, each from GitHub Actions (integration 15368, so a status
+  posted with a person's token does not count), with the owner on the
+  bypass list so that owner-reserved PRs can still be merged by hand:
+
+  ```bash
+  gh api -X POST repos/OWNER/REPO/rulesets --input - <<'EOF'
+  {
+    "name": "default branch: CI and rig-review",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+    "bypass_actors": [
+      { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }
     ],
-    "deny": ["Bash(gh pr merge *--admin*)"]
+    "rules": [
+      { "type": "required_status_checks",
+        "parameters": {
+          "strict_required_status_checks_policy": false,
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            { "context": "<each CI job's check name>", "integration_id": 15368 },
+            { "context": "rig-review", "integration_id": 15368 }
+          ] } }
+    ]
   }
-}
-```
+  EOF
+  ```
 
-The rules match those commands only, and auto mode still checks
-anything else, so a merge through `gh api` can be refused. In a cloud
-session `gh pr merge` fails anyway (it needs GraphQL, which cloud
-sessions refuse), so `rig-review` merges there with the MCP tool and the
-reviewed head's SHA, then deletes the branch with `git push origin
---delete` as a separate command.
+  A check whose name changes from run to run (a matrix job named after a
+  dynamic set) cannot be required by name. `rig-review` passes only a head
+  whose CI has all passed, so its status covers those checks too.
+- auto-merge allowed, and merged branches deleted:
 
-- **Scope.** The rules reach only sessions in an environment whose setup
-  script sets the variable. They are user-level settings in that
-  environment's container, so no repository carries them and no local
-  session on a member repository gets them. Without the variable the
-  installer writes no permission rules, and it never removes any: to turn
-  the switch off, drop the variable and start from a fresh environment.
-- **No merge rights by themselves.** They only stop the permission check
-  refusing the commands. Whether a PR may be merged by an agent is still
-  decided by the repository's `REVIEW.md` and by `rig-review`, and GitHub
-  still enforces the repository's branch protection.
-- **`--admin`**, which bypasses branch protection, is denied, and a deny
-  rule wins over any allow rule in every scope. Like every Bash rule it
-  matches the command text, so it stops the form agents write
-  (`gh pr merge 12 --admin`) but not a spelling such as
-  `gh -R acme/app pr merge 12 --admin`; it is a guard on the usual
-  invocation, not a security boundary
-  ([permissions → What a Bash rule doesn't match](https://code.claude.com/docs/en/permissions#what-a-bash-rule-doesnt-match)).
-- **Auto mode honours them.** Rules matching an action resolve before
-  the classifier runs; auto mode suspends only broad rules that grant
-  arbitrary code execution, such as `Bash(*)`, and keeps narrow ones like
-  these
-  ([permission modes → How the classifier evaluates actions](https://code.claude.com/docs/en/permission-modes#how-the-classifier-evaluates-actions);
-  [auto mode config](https://code.claude.com/docs/en/auto-mode-config)).
-  An environment that sets `autoMode.classifyAllShell` sends the two Bash
-  rules to the classifier anyway.
-- **Branch deletion** may still be refused by the session's git proxy
-  (`docs/design.md`, constraint 5); the rule only lets the command run.
+  ```bash
+  gh api -X PATCH repos/OWNER/REPO -F allow_auto_merge=true -F delete_branch_on_merge=true
+  ```
+
+- a read-only default workflow token, and no workflow but the caller
+  granting `statuses: write` (or `contents: write`, which can merge).
+  The ruleset trusts GitHub Actions as a whole, not rig's workflow, so
+  any job with `statuses: write` could post `rig-review`; with the
+  default read-only, a test or build script run by CI cannot:
+
+  ```bash
+  gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
+      -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+  ```
+
+Until a member has all four, the auto-merge call is refused, and
+`rig-review` reports a passed PR as awaiting the owner's merge.
+
+**Known residual risk.** Agents act as the owner's account. Any agent
+holding that token could post a `pass` verdict line, just as it could
+call a merge endpoint before, and the owner's bypass of the ruleset is
+the account's, not only the person's. The guard is the boundary for
+those calls. It is not the boundary for a pushed workflow: an agent can
+push a branch carrying an `on: push` or `pull_request` workflow that
+grants itself `statuses: write`, and that job's token can post a
+`success` `rig-review` on any SHA, a held PR's head included (with
+`contents: write`, it can merge outright). The guard never sees a file
+push, and the ruleset cannot tell that job from rig's. Only review
+catches it: a PR that adds or changes a workflow is always the owner's,
+but the workflow runs before anyone reviews it. Closing this route needs
+the status to come from an identity of its own (a GitHub App whose
+integration the ruleset requires), which remains a later option. This
+design narrows what the guard must police to two fixed shapes, and
+moves the pinning to the reviewed SHA out of shell parsing and into
+GitHub.
+
+**Local sessions.** The auto-merge route belongs to the cloud session's
+proxy, and the guard refuses `gh pr merge --auto`, so a reviewer in a
+local session posts its verdict and leaves switching on auto-merge (or
+merging) to the owner.
 
 ### The owner guard
 
@@ -143,11 +219,17 @@ counts as the owner's decision (`templates/REVIEW.md` → *Owner signals*),
 and `plugins/rig/hooks/owner-guard.sh`, a PreToolUse hook, enforces the
 part agents could get wrong. It refuses:
 
-- merging a held PR — one labelled `owner-review`, or whose body, a
-  comment or a review carries "Do not merge — owner review" — by
-  `gh pr merge`, `gh api` or curl to a merge or auto-merge endpoint, or
-  the GitHub MCP merge and auto-merge tools; and, since they name no PR
-  to check, the Merges API and any GraphQL merge mutation;
+- every merge: `gh pr merge`, `gh api` or curl to a merge endpoint, the
+  GitHub MCP merge and auto-merge tools, the Merges API and any GraphQL
+  merge mutation, behind any wrapper (`time`, `timeout`, `xargs`, `sh -c`,
+  a command substitution). It lets two shapes through, each only for a
+  PR that is readable and not held (labelled `owner-review`, or with "Do
+  not merge — owner review" in its body, a comment or a review):
+  switching on auto-merge (`PUT …/pulls/<n>/ccr/auto_merge`), and a new
+  PR comment carrying a `pass` verdict line, which must be the only thing
+  the command posts (*Merging: GitHub merges*);
+- posting a commit status or check run: the `rig-review` status comes
+  only from the member's workflow;
 - taking a hold away: editing or deleting the PR body, comment or review
   that carries the hold line;
 - posting text that reads as a hold release, in a comment, review, PR or
@@ -155,8 +237,8 @@ part agents could get wrong. It refuses:
 - removing the `owner-review` label, or deleting or renaming it.
 
 It reads the PR with `gh api` (REST, which cloud sessions allow) and fails
-closed: a merge it cannot tie to one readable PR and repository, a
-payload it cannot read, a GraphQL mutation that edits or deletes, or any
+closed: an auto-merge switch or pass verdict it cannot tie to one
+readable PR and repository, a payload it cannot read, a GraphQL mutation that edits or deletes, or any
 GitHub call when `jq` is missing, is refused with a message saying how to
 proceed. A refused call does not run; the session gets the guard's reason
 as the tool's result, for example:
@@ -202,6 +284,9 @@ tag cannot be moved under you.
 - If it uses beads, a `.beads/` directory is detected for provisioning; to
   keep writes from cloud sessions, add the relay workflows
   ([`docs/relay.md`](docs/relay.md) → *Adopting it*).
+- For GitHub to merge what `rig-review` passes, the owner adds the
+  review-status caller workflow, a ruleset and the repository settings
+  (*Merging: GitHub merges*).
 
 ## Status
 
