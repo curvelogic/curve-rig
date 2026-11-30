@@ -667,6 +667,8 @@ gh_api() {
 # What a REST call of METHOD to PATH may do, for gh api and curl alike.
 api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is unreadable
     local m="$1" p="${2%%\?*}" t="$3" o r n id lp rr
+    # GitHub reads repos/a//b as repos/a/b.
+    while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
     p="${p%/}"; lp="$(lower "$p")"
     [[ "$p" =~ ^repos/ ]] || return 0
     if [[ "$lp" =~ ^repos/[^/]+/[^/]+/(pulls/[^/]+/(.*/)?[^/]*merge[^/]*|merges)$ ]]; then MERGE_CHECKED=1; fi

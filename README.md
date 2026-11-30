@@ -174,17 +174,37 @@ was meant.
   gh api -X PATCH repos/OWNER/REPO -F allow_auto_merge=true -F delete_branch_on_merge=true
   ```
 
-Until a member has all three, the auto-merge call is refused, and
+- a read-only default workflow token, and no workflow but the caller
+  granting `statuses: write` (or `contents: write`, which can merge).
+  The ruleset trusts GitHub Actions as a whole, not rig's workflow, so
+  any job with `statuses: write` could post `rig-review`; with the
+  default read-only, a test or build script run by CI cannot:
+
+  ```bash
+  gh api -X PUT repos/OWNER/REPO/actions/permissions/workflow \
+      -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+  ```
+
+Until a member has all four, the auto-merge call is refused, and
 `rig-review` reports a passed PR as awaiting the owner's merge.
 
 **Known residual risk.** Agents act as the owner's account. Any agent
 holding that token could post a `pass` verdict line, just as it could
 call a merge endpoint before, and the owner's bypass of the ruleset is
-the account's, not only the person's. The guard is the boundary in both
-cases. This design narrows what it must police to two fixed shapes, and
+the account's, not only the person's. The guard is the boundary for
+those calls. It is not the boundary for a pushed workflow: an agent can
+push a branch carrying an `on: push` or `pull_request` workflow that
+grants itself `statuses: write`, and that job's token can post a
+`success` `rig-review` on any SHA, a held PR's head included (with
+`contents: write`, it can merge outright). The guard never sees a file
+push, and the ruleset cannot tell that job from rig's. Only review
+catches it: a PR that adds or changes a workflow is always the owner's,
+but the workflow runs before anyone reviews it. Closing this route needs
+the status to come from an identity of its own (a GitHub App whose
+integration the ruleset requires), which remains a later option. This
+design narrows what the guard must police to two fixed shapes, and
 moves the pinning to the reviewed SHA out of shell parsing and into
-GitHub. It does not give the reviewer a separate machine identity; that
-remains a later option.
+GitHub.
 
 **Local sessions.** The auto-merge route belongs to the cloud session's
 proxy, and the guard refuses `gh pr merge --auto`, so a reviewer in a
