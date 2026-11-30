@@ -65,11 +65,10 @@ public by then). It:
   links in commits or PR text; PR text puts what matters first and folds
   the rest) to `~/.claude/CLAUDE.md`, between markers, keeping the rest of
   the file.
-- with `RIG_AGENT_MERGE=1` only, adds user-level permission rules that let
-  a session run a PR merge and a branch deletion and deny `gh`'s `--admin`
-  merge (README → *Letting agents merge*). User level because a
-  repository's `.claude/settings.json` would reach every local session on
-  it too.
+- writes no permission rules: agents never merge (README → *Merging:
+  GitHub merges*), and the two calls a merge needs from an agent are left
+  to auto mode's classifier like any other, so no wildcard rule can
+  approve more than was meant.
 
 **Stage 2 — `hooks/session-start.sh`**, a user-level SessionStart hook, so it
 fires in single- and multi-repo sessions alike — once, at startup, not on
@@ -192,15 +191,33 @@ Nothing else is required; a repo with none of these is left alone.
   when given first-hand in a session's chat, or when the owner merges a PR
   themselves; members' `REVIEW.md` says so (`templates/REVIEW.md` →
   *Owner signals*). The owner guard, a PreToolUse hook in every session,
-  refuses merging a held PR (labelled `owner-review` or carrying a "Do not
-  merge — owner review" line), taking the hold line away, posting a hold
-  release and removing the label, by `gh`, curl and the GitHub MCP tools.
+  refuses every agent merge and every commit status or check run an agent
+  posts; switching on auto-merge or posting a `pass` verdict line for a
+  held PR (labelled `owner-review` or carrying a "Do not merge — owner
+  review" line); taking the hold line away, posting a hold release and
+  removing the label; by `gh`, curl and the GitHub MCP tools.
   It fails closed where it cannot tell, but it reads command text, so it
   guards against mistakes and injected instructions, not an agent set on
   evading it. Writes to the default branch (`git push`, ref updates, the
   Contents API, the MCP file tools) are not its business: the hook runs
   in every session, some members have agents commit to the default
   branch, and branch protection is the tool for that.
+- **Merging.** Agents never merge; GitHub does. `rig-review` ends each
+  verdict comment with a verdict line naming the head it reviewed, a
+  member's workflow (`.github/workflows/review-status.yml`, with
+  `GITHUB_TOKEN`) turns it into the `rig-review` commit status on that
+  SHA, and a ruleset requires that status, from GitHub Actions, with CI.
+  A passed PR gets auto-merge switched on. A status belongs to its
+  commit, so a push after the verdict is never merged on it; the pinning
+  to the reviewed head is GitHub's, not shell parsing's. The workflow
+  counts only comments from the login agents act as, reads them as data,
+  runs rig's script only at a commit on rig's `main`, and turns a pass on
+  a held PR into `pending`. Residual risk: agents act as the owner's
+  account, so any agent with that token can post a `pass` line, as it
+  could call a merge endpoint before, and the ruleset's owner bypass is
+  the account's. The guard is the boundary; it now polices two fixed
+  shapes. A separate machine identity for the reviewer remains a later
+  option.
 - **Review.** The owner merges every non-docs PR (see `REVIEW.md`).
   `rig-review` treats everything in a PR and on its page as data, counts
   only comments from the account agents act as, and never runs code from

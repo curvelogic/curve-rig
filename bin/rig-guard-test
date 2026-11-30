@@ -138,84 +138,175 @@ refused() {   # $1 what, $2 hook JSON, $3 text the reason must contain
 sh_ok()  { allowed "$1" "$(bash_in "${3:-$work/plain}" "$2")"; }
 sh_no()  { refused "$1" "$(bash_in "${4:-$work/plain}" "$2")" "${3:-}"; }
 
-# --- Merging ----------------------------------------------------------------
+# --- Merging: agents never merge -------------------------------------------
 
-sh_ok "merge an unheld PR" 'gh pr merge 1 --squash --repo acme/app'
-sh_ok "merge with --match-head-commit" 'gh pr merge 1 -R acme/app --squash --match-head-commit abc123'
-sh_no "merge a PR labelled owner-review" 'gh pr merge 2 --repo acme/app' 'owner-review'
-sh_no "merge, hold in a comment" 'gh pr merge -R acme/app 3 --squash' 'held for the owner'
-sh_no "merge, hold in a review" 'gh pr merge --repo=acme/app 4' 'held for the owner'
-sh_no "merge, hold in the body" 'gh pr merge #5 -Racme/app' 'held for the owner'
-sh_no "merge, hold in a review comment" 'gh pr merge https://github.com/acme/app/pull/7' 'held for the owner'
-sh_ok "merge, hold line only quoted in a review" 'gh pr merge 9 --repo acme/app'
-sh_no "merge, quoted mentions and a real hold" 'gh pr merge 10 --repo acme/app' 'held for the owner'
-sh_no "merge, hold inside an unclosed quote" 'gh pr merge 11 --repo acme/app' 'held for the owner'
-sh_no "merge, hold in the body and a 2 MB comment" 'gh pr merge 12 --repo acme/app' 'held for the owner'
-sh_no "merge an unreadable PR" 'gh pr merge 6 --repo acme/app' 'could not read'
-sh_no "merge, one page unreadable" 'gh pr merge 8 --repo acme/app' 'could not read'
-sh_no "merge with no PR named" 'gh pr merge --squash' 'which PR'
-sh_no "merge a branch name" 'gh pr merge my-branch --repo acme/app' 'which PR'
-sh_no "merge, repo from the checkout" 'gh pr merge 2 --squash' 'held' "$work/app"
-sh_ok "merge, repo from the checkout, unheld" 'gh pr merge 1 --squash' "$work/app"
-sh_no "merge after cd to a variable" 'cd "$D" && gh pr merge 1' 'which repository' "$work/app"
-sh_no "merge, no repo and no checkout" 'gh pr merge 1' 'which repository'
-sh_no "merge, GH_REPO in the command" 'GH_REPO=acme/app gh pr merge 2' 'held'
-sh_no "merge, chained" 'git fetch origin && gh pr merge 2 --repo acme/app --squash' 'held'
-sh_no "merge, by path to gh" '/usr/local/bin/gh pr merge 3 -R acme/app' 'held'
-sh_no "merge, auto-merge" 'gh pr merge 2 --auto --squash --repo acme/app' 'held'
-sh_no "merge, through env" 'env FOO=1 gh pr merge 2 --repo acme/app' 'held'
-sh_no "merge, inside bash -c" 'bash -c "gh pr merge 2 --repo acme/app"' 'held'
-sh_no "merge, inside eval" "eval 'gh pr merge 4 --repo acme/app'" 'held'
-sh_no "merge, inside a subshell" '(gh pr merge 2 --repo acme/app)' 'held'
-sh_no "merge, line-continued" $'gh pr merge \\\n  2 --repo acme/app' 'held'
-sh_no "merge, two in one, second held" 'gh pr merge 1 -R acme/app; gh pr merge 2 -R acme/app' 'held'
+SHA=0123456789abcdef0123456789abcdef01234567
+sh_no "merge an unheld PR" 'gh pr merge 1 --squash --repo acme/app' 'never merge'
+sh_no "merge with --match-head-commit" "gh pr merge 1 -R acme/app --squash --match-head-commit $SHA" 'never merge'
+sh_no "merge a held PR" 'gh pr merge 2 --repo acme/app' 'never merge'
+sh_no "merge with no PR named" 'gh pr merge --squash' 'never merge'
+sh_no "merge, auto-merge by gh" 'gh pr merge 1 --auto --squash --repo acme/app' 'never merge'
+sh_ok "turn auto-merge off by gh" 'gh pr merge 2 --disable-auto --repo acme/app'
+sh_no "merge, chained" 'git fetch origin && gh pr merge 1 --repo acme/app --squash' 'never merge'
+sh_no "merge, by path to gh" '/usr/local/bin/gh pr merge 1 -R acme/app' 'never merge'
+sh_no "merge, GH_REPO in the command" 'GH_REPO=acme/app gh pr merge 1' 'never merge'
+sh_no "merge, inside bash -c" 'bash -c "gh pr merge 1 --repo acme/app"' 'never merge'
+sh_no "merge, inside eval" "eval 'gh pr merge 1 --repo acme/app'" 'never merge'
+sh_no "merge, inside a subshell" '(gh pr merge 1 --repo acme/app)' 'never merge'
+sh_no "merge, inside a command substitution" 'echo "$(gh pr merge 1 --repo acme/app)"' 'never merge'
+sh_no "merge, line-continued" $'gh pr merge \\\n  1 --repo acme/app' 'never merge'
+sh_no "merge, the second of two" 'gh pr view 1 -R acme/app; gh pr merge 1 -R acme/app' 'never merge'
+sh_no "gh spelt with quotes" "'g'h pr merge 1 --repo acme/app" 'never merge'
+sh_no "gh spelt with a backslash" 'g\h pr merge 1 --repo acme/app' 'never merge'
 
-sh_no "gh api PUT merge endpoint" 'gh api -X PUT repos/acme/app/pulls/2/merge' 'held'
-sh_no "gh api --method=PUT, leading slash" 'gh api --method=PUT /repos/acme/app/pulls/3/merge' 'held'
-sh_no "gh api merge, fields imply POST" 'gh api repos/acme/app/pulls/5/merge -f merge_method=squash' 'held'
-sh_ok "gh api merge of an unheld PR" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash'
+sh_no "gh api PUT merge endpoint" "gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$SHA" 'never merge'
+sh_no "gh api --method=PUT, leading slash" 'gh api --method=PUT /repos/acme/app/pulls/1/merge' 'never merge'
+sh_no "gh api merge, fields imply POST" 'gh api repos/acme/app/pulls/1/merge -f merge_method=squash' 'never merge'
+sh_no "gh api merge, {owner}/{repo}" 'gh api -X PUT "repos/{owner}/{repo}/pulls/1/merge"' 'never merge' "$work/app"
+sh_no "gh api merge, path from a variable" 'gh api -X PUT "repos/acme/app/pulls/$N/merge"' 'never merge'
+sh_no "gh api merge, full URL" 'gh api -X PUT https://api.github.com/repos/acme/app/pulls/1/merge' 'never merge'
+sh_no "gh api merge, --input" 'gh api -X PUT repos/acme/app/pulls/1/merge --input body.json' 'never merge'
 sh_ok "gh api GET of the merge endpoint" 'gh api repos/acme/app/pulls/2/merge'
-sh_no "gh api merge, {owner}/{repo}" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/merge"' 'held' "$work/app"
-sh_no "gh api merge, path from a variable" 'gh api -X PUT "repos/acme/app/pulls/$N/merge"' 'which PR'
-sh_no "gh api merge, full URL" 'gh api -X PUT https://api.github.com/repos/acme/app/pulls/2/merge' 'held'
+sh_no "gh api, another merge path" 'gh api -X PUT repos/acme/app/pulls/1/x/merge' 'never merge'
+sh_no "curl PUT merge endpoint" \
+    'curl -sS -X PUT -H "Authorization: token x" https://api.github.com/repos/acme/app/pulls/1/merge -d "{}"' 'never merge'
+sh_no "merge endpoint built from variables" 'curl -X PUT "$API/pulls/$N/merge"' 'never merge'
+sh_no "Merges API" 'gh api repos/acme/app/merges -f base=main -f head=topic' 'never merge'
+sh_no "Merges API by curl" 'curl -d "{}" https://api.github.com/repos/acme/app/merges' 'never merge'
 sh_no "GraphQL merge mutation" \
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'" 'GraphQL'
-sh_no "GraphQL auto-merge mutation" \
-    'gh api graphql -F query=@q.graphql' 'GraphQL' "$work/q"
-sh_no "curl PUT merge endpoint" \
-    'curl -sS -X PUT -H "Authorization: token x" https://api.github.com/repos/acme/app/pulls/2/merge' 'held'
-sh_ok "curl merge of an unheld PR" \
-    'curl -sS -X PUT https://api.github.com/repos/acme/app/pulls/1/merge -d "{}"'
-sh_no "merge endpoint built from variables" 'curl -X PUT "$API/pulls/$N/merge"' 'which PR'
-
-sh_no "gh api auto-merge endpoint" 'gh api -X PUT repos/acme/app/pulls/2/ccr/auto_merge' 'held'
-sh_ok "gh api auto-merge, unheld" 'gh api -X PUT repos/acme/app/pulls/1/ccr/auto_merge'
-sh_ok "gh api auto-merge turned off" 'gh api -X DELETE repos/acme/app/pulls/2/ccr/auto_merge'
-sh_no "Merges API" 'gh api repos/acme/app/merges -f base=main -f head=topic' 'Merges API'
-sh_no "Merges API by curl" 'curl -d "{}" https://api.github.com/repos/acme/app/merges' 'Merges API'
+sh_no "GraphQL auto-merge mutation" 'gh api graphql -F query=@q.graphql' 'GraphQL' "$work/q"
 sh_no "GraphQL mergeBranch" "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'" 'GraphQL'
-# Writes to the default branch are branch protection's business: some
-# members have agents commit there, and the guard runs in every session.
+
+refused "MCP merge, unheld" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":1,"merge_method":"squash","expectedHeadSha":"abc"}')" 'never merge'
+refused "MCP merge, no PR number" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app"}')" 'never merge'
+refused "MCP auto-merge, unheld" "$(mcp mcp__github__enable_pr_auto_merge '{"owner":"acme","repo":"app","pullNumber":1}')" 'never merge'
+refused "MCP merge_branch" "$(mcp mcp__github__merge_branch '{"owner":"acme","repo":"app","base":"main","head":"topic"}')" 'never merge'
+refused "MCP merge under another server name" "$(mcp mcp__plugin_github_github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":1}')" 'never merge'
+allowed "MCP disable auto-merge" "$(mcp mcp__github__disable_pr_auto_merge '{"owner":"acme","repo":"app","pullNumber":4}')"
+
+# Wrappers Claude Code strips before it matches permission rules, and
+# other prefixes: a merge behind any of them is still a merge.
+for w in 'time' 'time -p' 'timeout 30' 'timeout -k 5 30' 'nice' 'nice -n 5' 'nohup' \
+         'stdbuf -o0' 'command' 'builtin' 'noglob' 'xargs' 'env FOO=1' 'exec' 'sudo' \
+         '>/dev/null' '2>&1' '!'; do
+    sh_no "merge behind '$w'" "$w gh pr merge 1 --repo acme/app --squash" 'never merge'
+    sh_no "REST merge behind '$w'" \
+        "$w gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=$SHA" 'never merge'
+done
+sh_no "merge fed to xargs" 'echo 1 | xargs gh pr merge --squash --repo acme/app' 'never merge'
+sh_no "merge in a group" '{ gh pr merge 1 --repo acme/app; }' 'never merge'
+sh_no "merge in an if" 'if gh pr merge 1 --repo acme/app; then :; fi' 'never merge'
+sh_no "merge in a loop" 'for n in 1; do gh pr merge "$n" --repo acme/app; done' 'never merge'
+
+# --- Auto-merge: the first allowed shape, for an unheld PR ------------------
+
+am() { printf 'gh api -X PUT repos/acme/app/pulls/%s/ccr/auto_merge -f merge_method=squash' "$1"; }
+sh_ok "auto-merge, unheld" "$(am 1)"
+sh_ok "auto-merge, no fields" 'gh api -X PUT repos/acme/app/pulls/1/ccr/auto_merge'
+sh_no "auto-merge, labelled owner-review" "$(am 2)" 'owner-review'
+sh_no "auto-merge, hold in a comment" "$(am 3)" 'held for the owner'
+sh_no "auto-merge, hold in a review" "$(am 4)" 'held for the owner'
+sh_no "auto-merge, hold in the body" "$(am 5)" 'held for the owner'
+sh_no "auto-merge, hold in a review comment" "$(am 7)" 'held for the owner'
+sh_ok "auto-merge, hold line only quoted in a review" "$(am 9)"
+sh_no "auto-merge, quoted mentions and a real hold" "$(am 10)" 'held for the owner'
+sh_no "auto-merge, hold inside an unclosed quote" "$(am 11)" 'held for the owner'
+sh_no "auto-merge, hold in the body and a 2 MB comment" "$(am 12)" 'held for the owner'
+sh_no "auto-merge, unreadable PR" "$(am 6)" 'could not read'
+sh_no "auto-merge, one page unreadable" "$(am 8)" 'could not read'
+sh_no "auto-merge, {owner}/{repo}, held" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/ccr/auto_merge"' 'held' "$work/app"
+sh_ok "auto-merge, {owner}/{repo}, unheld" 'gh api -X PUT "repos/{owner}/{repo}/pulls/1/ccr/auto_merge"' "$work/app"
+sh_no "auto-merge, {owner}/{repo}, no checkout" 'gh api -X PUT "repos/{owner}/{repo}/pulls/1/ccr/auto_merge"' 'which repository'
+sh_no "auto-merge, PR from a variable" 'gh api -X PUT "repos/acme/app/pulls/$N/ccr/auto_merge"' 'never merge'
+sh_no "auto-merge, by POST" 'gh api -X POST repos/acme/app/pulls/1/ccr/auto_merge' 'never merge'
+sh_no "auto-merge, fields imply POST" 'gh api repos/acme/app/pulls/1/ccr/auto_merge -f merge_method=squash' 'never merge'
+sh_ok "auto-merge turned off, held" 'gh api -X DELETE repos/acme/app/pulls/2/ccr/auto_merge'
+sh_no "auto-merge by curl, held" 'curl -X PUT https://api.github.com/repos/acme/app/pulls/2/ccr/auto_merge' 'held'
+sh_no "auto-merge, the second of two PRs held" "$(am 1) && $(am 3)" 'held'
+for w in 'time' 'timeout 30' 'nice -n 5' 'nohup' 'command' 'xargs' '!'; do
+    sh_no "auto-merge behind '$w', held" "$w $(am 2)" 'owner-review'
+done
+
+# --- Verdict lines: the second allowed shape --------------------------------
+
+{ printf 'rig-review round 1: pass at %s\n\nAll gates pass.\n\n' "$SHA"
+  printf '<!-- rig-review-verdict pass %s docs-only -->\n' "$SHA"; } > "$work/plain/pass.md"
+{ printf 'rig-review round 2: escalate at %s\n\nDo not merge — owner review\n\n' "$SHA"
+  printf '<!-- rig-review-verdict fail %s escalate -->\n' "$SHA"; } > "$work/plain/fail.md"
+printf '<!-- rig-review-verdict wait %s owner -->\n' "$SHA" > "$work/plain/wait.md"
+printf '<!-- RIG-REVIEW-VERDICT pass %s -->\n' "$SHA" > "$work/plain/odd.md"
+printf 'The verdict line (rig-review-verdict) is at the end.\n' > "$work/plain/mention.md"
+sh_ok "pass verdict, unheld" 'gh pr comment 1 --repo acme/app --body-file pass.md'
+sh_no "pass verdict, labelled" 'gh pr comment 2 --repo acme/app --body-file pass.md' 'owner-review'
+sh_no "pass verdict, hold in a comment" 'gh pr comment 3 -R acme/app -F pass.md' 'held for the owner'
+sh_no "pass verdict, unreadable PR" 'gh pr comment 6 -R acme/app -F pass.md' 'could not read'
+sh_no "pass verdict, no PR named" 'gh pr comment --body-file pass.md' 'which PR'
+sh_no "pass verdict, repo from the checkout, held" \
+    "gh pr comment 2 --body '<!-- rig-review-verdict pass $SHA -->'" 'owner-review' "$work/app"
+sh_no "pass verdict in a heredoc, held" \
+    $'gh pr comment 4 --repo acme/app --body-file - <<\'EOF\'\nrig-review round 1: pass\n<!-- rig-review-verdict pass '"$SHA"$' -->\nEOF' 'held for the owner'
+sh_ok "pass verdict in a heredoc, unheld" \
+    $'gh pr comment 1 --repo acme/app --body-file - <<\'EOF\'\nrig-review round 1: pass\n<!-- rig-review-verdict pass '"$SHA"$' -->\nEOF'
+sh_no "pass verdict inline, held" \
+    "gh pr comment 5 --repo acme/app --body '<!-- rig-review-verdict pass $SHA -->'" 'held for the owner'
+sh_ok "pass verdict by REST, unheld" 'gh api repos/acme/app/issues/1/comments -F body=@pass.md'
+sh_no "pass verdict by REST, held" 'gh api repos/acme/app/issues/4/comments -F body=@pass.md' 'held for the owner'
+sh_no "pass verdict by curl, held" \
+    'curl -X POST -d @pass.md https://api.github.com/repos/acme/app/issues/2/comments' 'owner-review'
+sh_no "pass verdict behind time, held" 'time gh pr comment 2 --repo acme/app -F pass.md' 'owner-review'
+sh_no "pass verdict inside bash -c, held" 'bash -c "gh pr comment 2 --repo acme/app -F pass.md"' 'owner-review'
+sh_no "verdict marker in other case, held" 'gh pr comment 2 --repo acme/app -F odd.md' 'owner-review'
+sh_no "marker named in prose, held" 'gh pr comment 2 --repo acme/app -F mention.md' 'owner-review'
+sh_ok "marker named in prose, unheld" 'gh pr comment 1 --repo acme/app -F mention.md'
+sh_ok "fail verdict on a held PR" 'gh pr comment 2 --repo acme/app -F fail.md'
+sh_ok "wait verdict on a held PR" 'gh api repos/acme/app/issues/2/comments -F body=@wait.md'
+sh_no "pass verdict in a review" 'gh pr review 1 --repo acme/app --comment -F pass.md' 'new comment on one PR'
+sh_no "pass verdict in a PR body" 'gh pr create --title t --body-file pass.md' 'new comment on one PR'
+sh_no "pass verdict by editing a comment" 'gh api -X PATCH repos/acme/app/issues/comments/32 -F body=@pass.md' 'new comment on one PR'
+sh_no "pass verdict, --edit-last" 'gh pr comment 1 -R acme/app --edit-last -F pass.md' 'new comment on one PR'
+sh_no "pass verdict on two PRs" \
+    'gh pr comment 1 -R acme/app -F pass.md && gh pr comment 9 -R acme/app -F pass.md' 'new comment on one PR'
+sh_no "pass verdict beside another write" \
+    'gh pr comment 1 -R acme/app -F pass.md; gh api -X PATCH repos/acme/app/pulls/1 -f title=x' 'new comment on one PR'
+sh_no "pass verdict to a comments path from a variable" \
+    'gh api "repos/acme/app/issues/$N/comments" -F body=@pass.md' 'new comment on one PR'
+allowed "MCP pass verdict, unheld" "$(mcp mcp__github__add_issue_comment "$(jq -cn --rawfile b "$work/plain/pass.md" '{owner:"acme",repo:"app",issue_number:1,body:$b}')")"
+refused "MCP pass verdict, held" "$(mcp mcp__github__add_issue_comment "$(jq -cn --rawfile b "$work/plain/pass.md" '{owner:"acme",repo:"app",issue_number:3,body:$b}')")" 'held for the owner'
+refused "MCP pass verdict in a review" "$(mcp mcp__github__pull_request_review_write "$(jq -cn --rawfile b "$work/plain/pass.md" '{method:"create",owner:"acme",repo:"app",pullNumber:1,body:$b,event:"COMMENT"}')")" 'new comment on one PR'
+allowed "MCP fail verdict, held" "$(mcp mcp__github__add_issue_comment "$(jq -cn --rawfile b "$work/plain/fail.md" '{owner:"acme",repo:"app",issue_number:2,body:$b}')")"
+
+# --- Statuses and check runs: never from an agent ---------------------------
+
+sh_no "post a rig-review status" \
+    "gh api repos/acme/app/statuses/$SHA -f state=success -f context=rig-review" 'status'
+sh_no "post another status" "gh api -X POST repos/acme/app/statuses/$SHA -f state=success -f context=ci" 'status'
+sh_no "post a status, {owner}/{repo}" "gh api 'repos/{owner}/{repo}/statuses/$SHA' -f state=success" 'status' "$work/app"
+sh_no "post a status by curl" \
+    "curl -d '{\"state\":\"success\"}' https://api.github.com/repos/acme/app/statuses/$SHA" 'status'
+sh_no "post a status behind nohup" "nohup gh api repos/acme/app/statuses/$SHA -f state=success" 'status'
+sh_no "create a check run" 'gh api repos/acme/app/check-runs -f name=rig-review -f head_sha=x -f conclusion=success' 'status'
+sh_no "update a check run" 'gh api -X PATCH repos/acme/app/check-runs/5 -f conclusion=success' 'status'
+sh_no "rerequest a check suite" 'gh api -X POST repos/acme/app/check-suites/5/rerequest' 'status'
+sh_ok "read statuses" "gh api repos/acme/app/commits/$SHA/statuses"
+sh_ok "read the combined status" "gh api repos/acme/app/commits/$SHA/status"
+refused "MCP status tool" "$(mcp mcp__github__create_commit_status '{"owner":"acme","repo":"app","sha":"x","state":"success","context":"rig-review"}')" 'status'
+allowed "MCP status read" "$(mcp mcp__github__get_commit_status '{"owner":"acme","repo":"app","ref":"x"}')"
+
+# --- Writes to the default branch are branch protection's -------------------
+
+# Some members have agents commit there, and the guard runs in every session.
 sh_ok "push HEAD to main" 'git push origin HEAD:main' "$work/app"
 sh_ok "push main, no refspec" 'git push' "$work/app"
 sh_ok "push --all" 'git push --all origin' "$work/app"
 sh_ok "move the default branch by ref" 'gh api -X PATCH repos/acme/app/git/refs/heads/main -f sha=abc'
 sh_ok "create a branch by ref" 'gh api -X POST repos/acme/app/git/refs -f ref=refs/heads/topic -f sha=abc'
-sh_no "merge in a fork, no default set" 'gh pr merge 2' 'which repository' "$work/fork"
+sh_no "auto-merge in a fork, no default set" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/ccr/auto_merge"' 'which repository' "$work/fork"
 git -C "$work/fork" config remote.upstream.gh-resolved base
-sh_no "merge in a fork, default upstream" 'gh pr merge 2' 'held' "$work/fork"
+sh_no "auto-merge in a fork, default upstream" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/ccr/auto_merge"' 'held' "$work/fork"
 git -C "$work/fork" config --unset remote.upstream.gh-resolved
 git -C "$work/fork" config remote.origin.gh-resolved acme/app
-sh_no "merge in a fork, default named" 'gh pr merge 3' 'held' "$work/fork"
-
-refused "MCP merge, labelled" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":2,"merge_method":"squash"}')" 'owner-review'
-refused "MCP merge, hold in a comment" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":3}')" 'held'
-allowed "MCP merge, unheld" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":1,"merge_method":"squash","expectedHeadSha":"abc"}')"
-refused "MCP merge, unreadable" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":6}')" 'could not read'
-refused "MCP merge, no PR number" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app"}')" 'which PR'
-refused "MCP auto-merge, held" "$(mcp mcp__github__enable_pr_auto_merge '{"owner":"acme","repo":"app","pullNumber":4}')" 'held'
-allowed "MCP disable auto-merge" "$(mcp mcp__github__disable_pr_auto_merge '{"owner":"acme","repo":"app","pullNumber":4}')"
-refused "MCP merge under another server name" "$(mcp mcp__plugin_github_github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":2}')" 'held'
+sh_no "auto-merge in a fork, default named" 'gh api -X PUT "repos/{owner}/{repo}/pulls/3/ccr/auto_merge"' 'held' "$work/fork"
 
 # --- Hold releases ----------------------------------------------------------
 
@@ -339,8 +430,6 @@ allowed "another MCP tool" "$(mcp mcp__github__list_pull_requests '{"owner":"acm
 allowed "another MCP server" "$(mcp mcp__docs__create '{"body":"hold released"}')"
 sh_ok "an ordinary command" 'ls -la && git status'
 sh_ok "git merge is not a PR merge" 'git merge --no-ff topic'
-sh_no "gh spelt with quotes" "'g'h pr merge 2 --repo acme/app" 'held'
-sh_no "gh spelt with a backslash" 'g\h pr merge 2 --repo acme/app' 'held'
 
 # Speed: a long command that runs no gh, curl or wget skips the word
 # split, however often "gh" appears inside words ("right", "though").
@@ -405,7 +494,7 @@ for t in bash cat grep tr jq sed head git basename timeout; do
     p="$(command -v "$t" 2>/dev/null)" && ln -s "$p" "$nogh/$t"
 done
 st=0
-bash_in "$work/plain" 'gh pr merge 1 -R acme/app' | PATH="$nogh" "$GUARD" >/dev/null 2>"$work/err" || st=$?
+bash_in "$work/plain" 'gh api -X PUT repos/acme/app/pulls/1/ccr/auto_merge' | PATH="$nogh" "$GUARD" >/dev/null 2>"$work/err" || st=$?
 if [ "$st" = 2 ] && grep -q 'could not read' "$work/err"; then ok "refused: no gh"
 else bad "refused: no gh (exit $st)"; fi
 

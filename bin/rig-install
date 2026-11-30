@@ -17,9 +17,8 @@
 #     links in commits or PR text; PR text puts what matters first and
 #     folds the rest) to ~/.claude/CLAUDE.md, between its markers, keeping
 #     everything else in the file;
-#   - with RIG_AGENT_MERGE=1 only, adds permission rules that let a session
-#     run a PR merge and a branch deletion, and deny gh's --admin merge
-#     (see README). Unset, it writes no permission rules and removes none.
+#   - writes no permission rules, and removes none. Agents never merge
+#     (README, "Merging: GitHub merges"), so nothing needs allowing.
 # Idempotent: re-running replaces rig's own entries and nothing else.
 #
 # RIG_HOME defaults to the checkout this script lives in.
@@ -46,6 +45,10 @@ while [ "$#" -gt 0 ]; do
 done
 
 command -v jq >/dev/null 2>&1 || { rig_warn "jq is required"; exit 1; }
+if [ -n "${RIG_AGENT_MERGE:-}" ]; then
+    rig_warn "RIG_AGENT_MERGE is no longer used and adds no rules: agents" \
+        "never merge, GitHub does (README, \"Merging: GitHub merges\")."
+fi
 
 mkdir -p "$CLAUDE_DIR/skills" "$CLAUDE_DIR/agents"
 
@@ -94,13 +97,9 @@ fi
 
 tmp="$(mktemp "$target.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
-# With RIG_AGENT_MERGE=1, also the permission rules for an agent merge, each
-# added once, after whatever rules are already there.
 # The guard is registered here as well as in the plugin's hooks.json:
 # cloud sessions do not load plugins (docs/design.md, constraint 1).
-jq --arg hook "$HOOK" --arg guard "$GUARD" --arg home "$RIG_HOME" \
-   --arg merge "${RIG_AGENT_MERGE:-}" '
-    def add_once($rules): (. // []) + ($rules - (. // []));
+jq --arg hook "$HOOK" --arg guard "$GUARD" --arg home "$RIG_HOME" '
     def rig_entry($path):
         [ .hooks[]?.command // empty | strings | contains($home + $path) ] | any;
     .hooks.SessionStart = (
@@ -114,12 +113,6 @@ jq --arg hook "$HOOK" --arg guard "$GUARD" --arg home "$RIG_HOME" \
         + [ { matcher: "Bash|mcp__.*",
               hooks: [ { type: "command", command: ($guard | @sh), timeout: 90 } ] } ]
     )
-    | if $merge == "1" then
-        .permissions.allow |= add_once([ "Bash(gh pr merge:*)",
-                                         "mcp__github__merge_pull_request",
-                                         "Bash(git push origin --delete:*)" ])
-        | .permissions.deny |= add_once([ "Bash(gh pr merge *--admin*)" ])
-      else . end
 ' "$target" > "$tmp"
 chmod --reference="$target" "$tmp" 2>/dev/null || true
 mv -f "$tmp" "$target"

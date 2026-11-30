@@ -36,7 +36,8 @@ org-level tracker. rig has no beads store of its own (see `CLAUDE.md`).
   happens when the pilot adopts it (`relay.md` → *Checking it end to end*).
 - Reviewer agent `rig-review`: fresh context, adversarial; takes its rules
   from the member's `REVIEW.md` on the base branch; requires green CI and
-  runs the member's check; merges, sends back, or escalates to a decision
+  runs the member's check; passes (GitHub merges on its `rig-review`
+  status, with auto-merge), sends back, or escalates to a decision
   bead; second-independent-review and re-review modes; sends back on
   blocking findings only, with a two-round limit; runs at the session's
   model except for non-sensitive re-reviews. Loads in a headless session;
@@ -46,9 +47,15 @@ org-level tracker. rig has no beads store of its own (see `CLAUDE.md`).
 - Templates for a member repo's `CLAUDE.md` and `REVIEW.md`, with the
   rule on owner signals in `REVIEW.md`.
 - Owner guard: a PreToolUse hook, in the plugin and installed at user
-  level, refusing to merge a held PR, take a hold line away, post a hold
-  release or remove the `owner-review` label (`bin/rig-guard-test`). Seen
-  refusing a merge in a headless session.
+  level, refusing every agent merge and status, auto-merge or a pass
+  verdict on a held PR, taking a hold line away, posting a hold release or
+  removing the `owner-review` label (`bin/rig-guard-test`). Seen refusing
+  a merge in a headless session.
+- Merging by GitHub: the reusable `review-status.yml` workflow and
+  `bin/rig-review-status` (`bin/rig-review-status-test`). Not yet run on
+  a member: the pilot adds the caller workflow, ruleset and settings and
+  shows a pass merged with no agent merge call, and a push after a pass
+  left unmerged.
 - CI: `bin/rig-check` on every PR; a separate `pull_request_target`
   workflow runs the base branch's `bin/rig-denylist-check` over history,
   paths, metadata and refs, with the secret held in a `denylist`

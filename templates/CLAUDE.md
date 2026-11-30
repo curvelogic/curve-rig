@@ -34,8 +34,11 @@ Run it before every commit. CI runs the same.
 - One branch per bead, `<bead-id>/<slug>`. Commit, push, open a PR. Never
   commit to the default branch.
 - Every PR is reviewed by a fresh `rig-review` agent against `REVIEW.md`.
-  It merges on green CI, sends back for blocking findings only, or
-  escalates by opening a decision bead and leaving the PR open.
+  On green CI it passes the PR, sends it back for blocking findings only,
+  or escalates by opening a decision bead and leaving the PR open. A pass
+  sets the `rig-review` status and switches on auto-merge; GitHub merges.
+  No agent merges. Once it has merged, the dispatching session confirms
+  the content landed and runs any post-merge check `REVIEW.md` names.
 - After a send-back, fix the blocking findings and dispatch a re-review
   with the PR number, the head SHA the previous review covered and that
   review's comment. Two rounds by default; if the second still finds

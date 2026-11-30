@@ -61,6 +61,8 @@ bin/rig-relay-test >/dev/null || fail "bin/rig-relay-test (run it to see which)"
 bin/rig-lib-test >/dev/null || fail "bin/rig-lib-test (run it to see which)"
 # The owner guard, against a fake gh.
 bin/rig-guard-test >/dev/null || fail "bin/rig-guard-test (run it to see which)"
+# The verdict comment → rig-review status script, against a fake gh.
+bin/rig-review-status-test >/dev/null || fail "bin/rig-review-status-test (run it to see which)"
 # The relay end to end with the pinned bd and dolt; needs them in CI.
 bin/rig-beads-test >/dev/null || fail "bin/rig-beads-test (run it to see which)"
 
