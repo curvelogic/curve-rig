@@ -173,7 +173,25 @@ sh_no "merge, two in one, second held" 'gh pr merge 1 -R acme/app; gh pr merge 2
 sh_no "gh api PUT merge endpoint" 'gh api -X PUT repos/acme/app/pulls/2/merge' 'held'
 sh_no "gh api --method=PUT, leading slash" 'gh api --method=PUT /repos/acme/app/pulls/3/merge' 'held'
 sh_no "gh api merge, fields imply POST" 'gh api repos/acme/app/pulls/5/merge -f merge_method=squash' 'held'
-sh_ok "gh api merge of an unheld PR" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash'
+# A REST merge must name the reviewed head's SHA, literally.
+sh_ok "gh api merge of an unheld PR, with sha" \
+    'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567'
+sh_ok "gh api merge, sha first, --raw-field=" \
+    'gh api --method PUT /repos/acme/app/pulls/1/merge --raw-field=sha=0123456789ABCDEF0123456789ABCDEF01234567 -f merge_method=squash'
+sh_no "gh api merge with no sha" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash' 'SHA'
+sh_no "gh api merge, sha from a variable" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f "sha=$HEAD"' 'SHA'
+sh_no "gh api merge, short sha" 'gh api -X PUT repos/acme/app/pulls/1/merge -f merge_method=squash -f sha=0123abc' 'SHA'
+sh_no "gh api merge, sha in another field" 'gh api -X PUT repos/acme/app/pulls/1/merge -f commit_message=sha=0123456789abcdef0123456789abcdef01234567' 'SHA'
+sh_no "gh api merge with sha, PR held by label" \
+    'gh api -X PUT repos/acme/app/pulls/2/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'owner-review'
+sh_no "gh api merge with sha, hold in a review" \
+    'gh api -X PUT repos/acme/app/pulls/4/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'held'
+sh_no "gh api merge with sha, unreadable PR" \
+    'gh api -X PUT repos/acme/app/pulls/6/merge -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'could not read'
+sh_no "gh api merge with sha, path from variables" \
+    'gh api -X PUT "repos/$OWNER/$REPO/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'which PR'
+sh_no "gh api merge with sha, number from a variable" \
+    'gh api -X PUT "repos/acme/app/pulls/$N/merge" -f merge_method=squash -f sha=0123456789abcdef0123456789abcdef01234567' 'which PR'
 sh_ok "gh api GET of the merge endpoint" 'gh api repos/acme/app/pulls/2/merge'
 sh_no "gh api merge, {owner}/{repo}" 'gh api -X PUT "repos/{owner}/{repo}/pulls/2/merge"' 'held' "$work/app"
 sh_no "gh api merge, path from a variable" 'gh api -X PUT "repos/acme/app/pulls/$N/merge"' 'which PR'
@@ -184,8 +202,10 @@ sh_no "GraphQL auto-merge mutation" \
     'gh api graphql -F query=@q.graphql' 'GraphQL' "$work/q"
 sh_no "curl PUT merge endpoint" \
     'curl -sS -X PUT -H "Authorization: token x" https://api.github.com/repos/acme/app/pulls/2/merge' 'held'
-sh_ok "curl merge of an unheld PR" \
-    'curl -sS -X PUT https://api.github.com/repos/acme/app/pulls/1/merge -d "{}"'
+sh_ok "curl merge of an unheld PR, with sha" \
+    'curl -sS -X PUT https://api.github.com/repos/acme/app/pulls/1/merge -d '"'"'{"merge_method":"squash","sha":"0123456789abcdef0123456789abcdef01234567"}'"'"
+sh_no "curl merge with no sha" \
+    'curl -sS -X PUT https://api.github.com/repos/acme/app/pulls/1/merge -d "{}"' 'SHA'
 sh_no "merge endpoint built from variables" 'curl -X PUT "$API/pulls/$N/merge"' 'which PR'
 
 sh_no "gh api auto-merge endpoint" 'gh api -X PUT repos/acme/app/pulls/2/ccr/auto_merge' 'held'

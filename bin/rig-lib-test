@@ -426,6 +426,7 @@ check "set: install succeeds" mergeinst "$work/m1"
 check "set: install twice" mergeinst "$work/m1"
 check "set: allow rules added once, existing kept first" jq -e '.permissions.allow == [
     "Bash(make test)", "Bash(gh pr merge:*)",
+    "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=* -f sha=*)",
     "mcp__github__merge_pull_request", "Bash(git push origin --delete:*)" ]' "$work/m1/settings.json"
 check "set: --admin denied once, existing deny kept" jq -e '.permissions.deny == [
     "Read(./.env)", "Bash(gh pr merge *--admin*)" ]' "$work/m1/settings.json"
@@ -433,7 +434,7 @@ check "set: other settings kept" jq -e '.theme == "dark" and .permissions.defaul
     and ([.hooks.SessionStart[] | select(.matcher == "startup")] | length == 1)' "$work/m1/settings.json"
 mkdir -p "$work/m2"
 check "set: install with no settings.json" mergeinst "$work/m2"
-check "set: rules written to a new settings.json" jq -e '(.permissions.allow | length == 3)
+check "set: rules written to a new settings.json" jq -e '(.permissions.allow | length == 4)
     and (.permissions.deny | length == 1)' "$work/m2/settings.json"
 cp "$work/m1/settings.json" "$work/m1-merged.json"
 check "unset after set: install succeeds" inst "$work/m1"

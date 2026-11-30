@@ -464,13 +464,22 @@ Only on a pass, with no hold, no owner rule and no missing second review:
 - Confirm the head has not moved since you reviewed it.
 - Merge by the method `REVIEW.md` names (squash if it names none),
   passing the reviewed head's SHA so that a push since you looked is
-  refused rather than merged. In a cloud session use the GitHub MCP merge
-  tool (`mcp__github__merge_pull_request` with `merge_method` and
-  `expectedHeadSha`): `gh pr merge` needs GraphQL, which cloud sessions
-  refuse. Elsewhere, `gh pr merge <n> --squash --match-head-commit <sha>`
-  (or `--merge`/`--rebase`) works too. Run the merge as a step of its own,
-  and never merge through a raw `gh api` call: these are the forms the
-  installer's `RIG_AGENT_MERGE=1` rules allow.
+  refused rather than merged. In a cloud session, where `gh pr merge`
+  fails (it needs GraphQL, which cloud sessions refuse), use the REST
+  merge endpoint:
+
+  ```bash
+  gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=<reviewed head SHA>
+  ```
+
+  with the owner, repository, number and full 40-digit SHA written
+  literally, never from variables, and `merge_method` set to `merge` or
+  `rebase` if `REVIEW.md` names one. The `sha` makes GitHub refuse a head
+  that has moved; the owner guard refuses this call without it. Elsewhere,
+  `gh pr merge <n> --repo OWNER/REPO --squash --match-head-commit <sha>`
+  (or `--merge`/`--rebase`) works too. Run the merge as a command of its
+  own, in exactly one of these forms and in the argument order shown:
+  these are the forms the installer's `RIG_AGENT_MERGE=1` rules allow.
 - Then delete the branch, unless the repository deletes merged branches
   itself, with `git push origin --delete <branch>` as a command of its
   own. If that is refused, say so and name the branch.

@@ -66,10 +66,11 @@ public by then). It:
   the rest) to `~/.claude/CLAUDE.md`, between markers, keeping the rest of
   the file.
 - with `RIG_AGENT_MERGE=1` only, adds user-level permission rules that let
-  a session run a PR merge and a branch deletion and deny `gh`'s `--admin`
-  merge (README → *Letting agents merge*). User level because a
-  repository's `.claude/settings.json` would reach every local session on
-  it too.
+  a session run a PR merge (`gh pr merge`, or the REST merge endpoint
+  through `gh api` with the reviewed head's SHA) and a branch deletion
+  and deny `gh`'s `--admin` merge (README → *Letting agents merge*).
+  User level because a repository's `.claude/settings.json` would reach
+  every local session on it too.
 
 **Stage 2 — `hooks/session-start.sh`**, a user-level SessionStart hook, so it
 fires in single- and multi-repo sessions alike — once, at startup, not on

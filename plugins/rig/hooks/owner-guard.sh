@@ -13,6 +13,8 @@
 #     endpoint, GraphQL merge mutations, and the GitHub MCP merge and
 #     auto-merge tools; and, since it lands a branch with no PR to check,
 #     the Merges API;
+#   - a REST merge (a PUT to pulls/N/merge) that does not name the
+#     reviewed head's SHA, written literally, so a moved head is merged;
 #   - taking a hold away so the PR can then be merged: editing or deleting
 #     the body, comment or review that carries the hold line;
 #   - posting a hold release ("hold released" and close variants) in a
@@ -63,7 +65,7 @@ refuse() {
 }
 # Fail closed: a relevant call the guard errored on is refused.
 trap 'st=$?; if [ "$relevant" = 1 ] && [ "$st" != 0 ] && [ "$st" != 2 ]; then
-        printf "rig owner guard: could not check this call (error %s), so it is refused. Retry it in a plainer form (gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP tools).\n" "$st" >&2
+        printf "rig owner guard: could not check this call (error %s), so it is refused. Retry it in a plainer form (gh api with a literal REST path, gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP tools).\n" "$st" >&2
         exit 2
       fi' EXIT
 
@@ -441,13 +443,19 @@ payload_of() {
 }
 POSTS_TEXT=0
 MERGE_CHECKED=0
+MERGE_HOW="Write the merge out literally: gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=<head SHA>, or gh pr merge <number> --repo OWNER/REPO --match-head-commit <head SHA>."
 
 # The body a REST call sends, apart from its other fields (a title, say):
 # PAY_HAS_BODY=1 once one is seen, its text in PAY_BODY. A payload that is
 # not JSON but mentions "body" counts as a body the guard cannot read.
 PAY_BODY=""; PAY_HAS_BODY=0
+# PAY_SHA=1 once the payload carries a head SHA (a "sha" field of 40 hex
+# digits, written literally), which a REST merge must send.
+PAY_SHA=0
+SHA_RE='^[0-9a-fA-F]{40}$'
 note_field() {   # $1 a -f/-F field, $2 its value as sent (the file's, for @)
     case "$1" in body=*) PAY_HAS_BODY=1; PAY_BODY="$PAY_BODY"$'\n'"$2" ;; esac
+    case "$1" in sha=*) if [[ "$2" =~ $SHA_RE ]]; then PAY_SHA=1; fi ;; esac
     return 0
 }
 note_blob() {    # $1 a JSON payload
@@ -455,6 +463,9 @@ note_blob() {    # $1 a JSON payload
         if printf '%s' "$1" | jq -e 'has("body")' >/dev/null 2>&1; then
             PAY_HAS_BODY=1
             PAY_BODY="$PAY_BODY"$'\n'"$(printf '%s' "$1" | jq -r '.body // "" | tostring')"
+        fi
+        if printf '%s' "$1" | jq -e '.sha | strings | test("^[0-9a-fA-F]{40}$")' >/dev/null 2>&1; then
+            PAY_SHA=1
         fi
     else
         case "$1" in *body*) PAY_HAS_BODY=1 ;; esac
@@ -559,7 +570,7 @@ gh_label() {
 # gh api: method, path and the payload it sends.
 gh_api() {
     local method="" path="" fields=0 w text="" bad=0 f c
-    PAY_BODY=""; PAY_HAS_BODY=0
+    PAY_BODY=""; PAY_HAS_BODY=0; PAY_SHA=0
     while [ "$#" -gt 0 ]; do
         w="$1"; shift; f=""
         case "$w" in
@@ -621,8 +632,14 @@ api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is u
         MERGE_CHECKED=1
         [ "$m" = DELETE ] && return 0   # turning auto-merge off
         [[ "$p" =~ ^repos/[^/]+/[^/]+/pulls/([0-9]+)/ ]] \
-            || refuse "could not tell which PR this merges, so it is refused. Use gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP merge tool."
+            || refuse "could not tell which PR this merges, so it is refused. $MERGE_HOW"
         check_merge "$o" "$r" "${BASH_REMATCH[1]}"
+        # A merge names the head it was reviewed at, so that GitHub refuses
+        # a head that has moved since.
+        if [[ "$lp" =~ ^repos/[^/]+/[^/]+/pulls/[0-9]+/merge$ ]] && [ "$PAY_SHA" = 0 ]; then
+            unreadable "$@"
+            refuse "this merges without the reviewed head's SHA, so a push made since the review would be merged; it is refused. Pass the SHA literally: gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=<40-digit head SHA>."
+        fi
         return 0
     fi
     if [[ "$lp" =~ ^repos/[^/]+/[^/]+/merges$ ]]; then
@@ -672,7 +689,7 @@ api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is u
 # curl or wget to GitHub: data files, method and the API paths it names.
 web_call() {
     local w method="" seg=" $* " p text="" bad=0 c
-    PAY_BODY=""; PAY_HAS_BODY=0
+    PAY_BODY=""; PAY_HAS_BODY=0; PAY_SHA=0
     case "$seg" in *github.com*|*api.github*) ;; *) return 0 ;; esac
     while [ "$#" -gt 0 ]; do
         w="$1"; shift
@@ -783,7 +800,7 @@ if [ "$MERGE_CHECKED" = 0 ] \
     && grep -qE 'pulls/[^[:space:]]*/[^[:space:]/]*merge([^[:alnum:]_]|$)|/merges([^[:alnum:]_]|$)' <<<"$cmd"; then
     case "$cmd" in
         *gh*|*api.github*|*curl*|*wget*)
-            refuse "could not tell which PR this merges, so it is refused. Use gh pr merge <number> --repo OWNER/REPO, or the GitHub MCP merge tool." ;;
+            refuse "could not tell which PR this merges, so it is refused. $MERGE_HOW" ;;
     esac
 fi
 

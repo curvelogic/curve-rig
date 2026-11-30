@@ -75,7 +75,7 @@ without the installer, add it to `~/.claude/CLAUDE.md` by hand.
 
 ### Letting agents merge (opt-in)
 
-In auto mode a session's permission check refuses `gh pr merge` and
+In auto mode a session's permission check refuses a PR merge and
 branch deletion, so even a PR that a repository's `REVIEW.md` lets an
 agent merge, and that `rig-review` has passed, falls to the owner. Run the
 installer with `RIG_AGENT_MERGE=1` to change that for the environment:
@@ -92,6 +92,7 @@ once, keeping every rule already there:
   "permissions": {
     "allow": [
       "Bash(gh pr merge:*)",
+      "Bash(gh api -X PUT repos/*/pulls/*/merge -f merge_method=* -f sha=*)",
       "mcp__github__merge_pull_request",
       "Bash(git push origin --delete:*)"
     ],
@@ -101,11 +102,19 @@ once, keeping every rule already there:
 ```
 
 The rules match those commands only, and auto mode still checks
-anything else, so a merge through `gh api` can be refused. In a cloud
+anything else, so a merge written another way can be refused. In a cloud
 session `gh pr merge` fails anyway (it needs GraphQL, which cloud
-sessions refuse), so `rig-review` merges there with the MCP tool and the
-reviewed head's SHA, then deletes the branch with `git push origin
---delete` as a separate command.
+sessions refuse), and the GitHub MCP server is not there, so `rig-review`
+merges through the REST endpoint, in exactly the form the `gh api` rule
+matches, with the reviewed head's SHA:
+
+```bash
+gh api -X PUT repos/acme/app/pulls/12/merge -f merge_method=squash -f sha=<40-digit head SHA>
+```
+
+GitHub refuses the merge if the head has moved, and the owner guard
+refuses a merge PUT without a literal `sha`. It then deletes the branch
+with `git push origin --delete` as a separate command.
 
 - **Scope.** The rules reach only sessions in an environment whose setup
   script sets the variable. They are user-level settings in that
@@ -124,6 +133,11 @@ reviewed head's SHA, then deletes the branch with `git push origin
   `gh -R acme/app pr merge 12 --admin`; it is a guard on the usual
   invocation, not a security boundary
   ([permissions → What a Bash rule doesn't match](https://code.claude.com/docs/en/permissions#what-a-bash-rule-doesnt-match)).
+  The REST merge has no `--admin`.
+- **The `gh api` rule is wider than it looks.** Its `*` wildcards match
+  spaces too, so it also matches a longer `gh api` command that merely
+  contains a merge path and the two fields. The owner guard still checks
+  every `gh api` call the rule lets through.
 - **Auto mode honours them.** Rules matching an action resolve before
   the classifier runs; auto mode suspends only broad rules that grant
   arbitrary code execution, such as `Bash(*)`, and keeps narrow ones like
@@ -148,6 +162,9 @@ part agents could get wrong. It refuses:
   `gh pr merge`, `gh api` or curl to a merge or auto-merge endpoint, or
   the GitHub MCP merge and auto-merge tools; and, since they name no PR
   to check, the Merges API and any GraphQL merge mutation;
+- a REST merge (a PUT to `pulls/N/merge`) that does not carry the
+  reviewed head's SHA as a literal 40-digit `sha` field, since without it
+  GitHub merges whatever the head now is;
 - taking a hold away: editing or deleting the PR body, comment or review
   that carries the hold line;
 - posting text that reads as a hold release, in a comment, review, PR or
