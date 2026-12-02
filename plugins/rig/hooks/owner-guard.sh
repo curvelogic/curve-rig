@@ -439,9 +439,12 @@ change_dir() {   # $1 the argument of cd, if any
 # environment, else, as gh chooses, the remote marked by
 # `gh repo set-default`, else the only GitHub remote of the directory.
 # Several GitHub remotes and no default cannot be told.
-GH_REPO_IN_CMD=""
+GH_REPO_IN_CMD=""; GH_HOST_IN_CMD=""
 for w in ${WORDS[@]+"${WORDS[@]}"}; do
-    case "$w" in GH_REPO=*) GH_REPO_IN_CMD="${w#GH_REPO=}" ;; esac
+    case "$w" in
+        GH_REPO=*) GH_REPO_IN_CMD="${w#GH_REPO=}" ;;
+        GH_HOST=*) GH_HOST_IN_CMD="${w#GH_HOST=}" ;;
+    esac
 done
 repo_of_url() {
     printf '%s' "$1" | sed -nE 's#^.*github\.com[:/]+([^/]+)/([^/]+)$#\1/\2#p' | sed -E 's#/$##; s#\.git$##'
@@ -622,6 +625,10 @@ gh_label() {
     return 0
 }
 
+# A host gh talks to other than github.com: what any path reaches there
+# cannot be told, so the call counts as possibly GraphQL.
+host_other() { [ "$(lower "$1")" = github.com ] || GQL_CALL=1; }
+
 # gh api: method, path and the payload it sends.
 gh_api() {
     local method="" path="" fields=0 w text="" bad=0 f c
@@ -646,8 +653,12 @@ gh_api() {
                     text="$text"$'\n'"$c"; note_blob "$c"
                 else bad=1; fi
                 shift || true ;;
-            -H|--header|-q|--jq|-t|--template|--hostname|--cache|-p|--preview) shift || true ;;
-            --header=*|--jq=*|--template=*|--hostname=*|--cache=*|--preview=*) ;;
+            # Another host moves the endpoints, so a path alone no longer
+            # says which one a call reaches.
+            --hostname) host_other "${1:-}"; shift || true ;;
+            --hostname=*) host_other "${w#--hostname=}" ;;
+            -H|--header|-q|--jq|-t|--template|--cache|-p|--preview) shift || true ;;
+            --header=*|--jq=*|--template=*|--cache=*|--preview=*) ;;
             -i|--include|--paginate|--slurp|--silent|--verbose) ;;
             # A flag it does not know, clustered flags (-iX POST) or a
             # second path: what is sent where cannot be told.
@@ -675,11 +686,68 @@ gh_api() {
     rest_path "$path" || GQL_CALL=1
 }
 
-# True if $1 is a literal REST path, plainly not the GraphQL endpoint.
+# True if $1 is a REST path, plainly not the GraphQL endpoint. gh fills
+# {owner}, {repo} and {branch} from the checkout, and a bare one can be the
+# whole path (a branch named graphql), and GitHub may resolve . and ..: so
+# the first segment must be literal, no segment . or .., and every value gh
+# could fill in must itself be plain.
 rest_path() {
-    local p="${1%%\?*}"
+    local p="${1%%\?*}" seg first=1 segs=()
     [[ "$p" =~ ^[A-Za-z0-9_./{}-]+$ ]] || return 1
     case "$(lower "$p")" in *graphql*) return 1 ;; esac
+    IFS=/ read -ra segs <<<"$p"
+    for seg in "${segs[@]}"; do
+        case "$seg" in .|..) return 1 ;; esac
+        if [ "$first" = 1 ]; then
+            [ -n "$seg" ] || return 1
+            case "$seg" in *[{}]*) return 1 ;; esac
+            first=0; continue
+        fi
+        case "$seg" in
+            *[{}]*)
+                case "$seg" in
+                    '{owner}'|'{repo}') placeholder_repos_plain || return 1 ;;
+                    '{branch}') placeholder_branch_plain || return 1 ;;
+                    *) return 1 ;;
+                esac ;;
+        esac
+    done
+    return 0
+}
+
+# A value gh may put in a path is plain: letters, digits, _ . - only, and
+# not . or ..
+plain_seg() {
+    [[ "$1" =~ ^[A-Za-z0-9_.-]+$ ]] && [ "$1" != . ] && [ "$1" != .. ]
+}
+# Every owner and repository gh could fill in for {owner} and {repo}:
+# GH_REPO, any remote's gh-resolved value and every remote's URL, read as
+# gh reads them (the first two path segments, less .git).
+placeholder_repos_plain() {
+    local d="$CUR_DIR" v o r
+    [ -n "$d" ] || return 1
+    while IFS= read -r v; do
+        [ -n "$v" ] || continue
+        [ "$v" != base ] || continue
+        case "$v" in *://*) v="${v#*://}"; v="${v#*/}" ;; *:*) v="${v#*:}" ;; esac
+        v="${v#/}"; v="${v#github.com/}"
+        o="${v%%/*}"; r="${v#*/}"; r="${r%%/*}"; r="${r%.git}"
+        [ "$o" != "$v" ] || return 1
+        plain_seg "$o" && plain_seg "$r" || return 1
+    done < <(printf '%s\n' "${GH_REPO_IN_CMD:-}" "${GH_REPO:-}"
+             git -C "$d" config --get-regexp '^remote\..*\.(url|gh-resolved)$' 2>/dev/null \
+                 | cut -d' ' -f2-)
+    return 0
+}
+# The branch gh fills in for {branch}: the one checked out.
+placeholder_branch_plain() {
+    local b seg segs=()
+    [ -n "$CUR_DIR" ] || return 1
+    b="$(git -C "$CUR_DIR" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 1
+    [ -n "$b" ] || return 1
+    case "$(lower "$b")" in *graphql*) return 1 ;; esac
+    IFS=/ read -ra segs <<<"$b"
+    for seg in "${segs[@]}"; do plain_seg "$seg" || return 1; done
     return 0
 }
 
@@ -841,7 +909,18 @@ while [ "$i" -lt "$nw" ]; do
                                 gh_pr "$a" "$s" ${args[@]+"${args[@]}"} ;;
                             label) gh_label "$s" ${args[@]+"${args[@]}"} ;;
                             api) [ "${#rest[@]}" -le 1 ] || gh_api "${rest[@]:1}" ;;
+                            # Built-in commands that send no query of their own.
+                            auth|browse|codespace|gist|org|project|release|repo|cache|run|\
+                            workflow|alias|attestation|completion|config|extension|gpg-key|\
+                            ruleset|search|secret|ssh-key|status|variable|help|version|\
+                            --help|-h|--version|accessibility|preview|agent-task) ;;
+                            # An alias or extension may be gh api graphql by
+                            # another name, and may post anything.
+                            *) GQL_CALL=1; POSTS_TEXT=1; POSTERS=$((POSTERS + 1)) ;;
                         esac
+                        # GH_HOST moves gh api's endpoints as --hostname does.
+                        [ -z "$GH_HOST_IN_CMD${GH_HOST:-}" ] \
+                            || host_other "${GH_HOST_IN_CMD:-${GH_HOST:-}}"
                     fi ;;
             esac
         fi
