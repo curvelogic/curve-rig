@@ -490,8 +490,10 @@ payload_of() {
 }
 POSTS_TEXT=0
 # 1 once a call is, or might be, a GraphQL request: gh api to a graphql
-# path or one the guard cannot read, curl or wget to such a URL. Only then
-# is the text scanned for mutation names; a REST comment may name them.
+# path or one the guard cannot read, with flags it does not know, curl or
+# wget to such a URL or to one read from a file, or a command that names
+# GraphQL anywhere. Only then is the text scanned for mutation names; a
+# REST comment may name them.
 GQL_CALL=0
 MERGE_CHECKED=0
 # Calls that post or change something, and the new PR comments among them
@@ -645,8 +647,12 @@ gh_api() {
                 else bad=1; fi
                 shift || true ;;
             -H|--header|-q|--jq|-t|--template|--hostname|--cache|-p|--preview) shift || true ;;
-            -*) ;;
-            *) [ -n "$path" ] || path="$w" ;;
+            --header=*|--jq=*|--template=*|--hostname=*|--cache=*|--preview=*) ;;
+            -i|--include|--paginate|--slurp|--silent|--verbose) ;;
+            # A flag it does not know, clustered flags (-iX POST) or a
+            # second path: what is sent where cannot be told.
+            -*) GQL_CALL=1 ;;
+            *) if [ -n "$path" ]; then GQL_CALL=1; else path="$w"; fi ;;
         esac
         if [ -n "$f" ]; then
             text="$text"$'\n'"$f"
@@ -753,11 +759,19 @@ api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is u
 
 # curl or wget to GitHub: data files, method and the API paths it names.
 web_call() {
-    local w method="" seg=" $* " p text="" bad=0 c
+    local tool="$1" w method="" seg p text="" bad=0 c
+    shift
+    seg=" $* "
     PAY_BODY=""; PAY_HAS_BODY=0
-    case "$seg" in *github.com*|*api.github*) ;; *) return 0 ;; esac
+    case "$(lower "$seg")" in *github.com*|*api.github*) ;; *) return 0 ;; esac
     while [ "$#" -gt 0 ]; do
         w="$1"; shift
+        # URLs or data read from a config or URL file, or a second request
+        # (curl -K, --next; wget -i, -e): where it goes cannot be told.
+        case "$tool:$w" in
+            curl:-K*|curl:--config*|curl:--next|curl:-:|curl:--request-target*|curl:-[!-]*K*) GQL_CALL=1 ;;
+            wget:-i*|wget:--input-file*|wget:-e*|wget:--execute*|wget:-B*|wget:--base*|wget:--config*|wget:-[!-]*[ieB]*) GQL_CALL=1 ;;
+        esac
         case "$w" in
             -X|--request) method="${1:-}"; shift || true ;;
             -X?*) method="${w#-X}" ;;
@@ -786,8 +800,9 @@ web_call() {
     # GraphQL unless every GitHub API URL it names is a literal REST path.
     case "$(lower "$seg")" in *graphql*) GQL_CALL=1 ;; esac
     c=0
-    for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/[^[:space:]"#'"'"']*' || true); do
-        c=1; rest_path "${p#api.github.com/}" || GQL_CALL=1
+    for p in $(printf '%s\n' "$seg" | grep -oiE 'api\.github\.com/[^[:space:]"#'"'"']*' || true); do
+        c=1
+        case "$p" in api.github.com/*) rest_path "${p#api.github.com/}" || GQL_CALL=1 ;; *) GQL_CALL=1 ;; esac
     done
     [ "$c" = 1 ] || GQL_CALL=1
     for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/repos/[^[:space:]"#]+' || true); do
@@ -823,7 +838,7 @@ while [ "$i" -lt "$nw" ]; do
             case "$b" in
                 cd|pushd) CD_SEEN=1; change_dir "${rest[0]:-}" ;;
                 popd) CD_SEEN=1; CUR_DIR="" ;;
-                curl|wget) web_call ${rest[@]+"${rest[@]}"} ;;
+                curl|wget) web_call "$b" ${rest[@]+"${rest[@]}"} ;;
                 gh)
                     if [ "${#rest[@]}" -gt 0 ]; then
                         a="${rest[0]}"; s="${rest[1]:-}"
@@ -849,7 +864,8 @@ done
 # GraphQL mutations name no PR or comment the guard can read: refuse them.
 # Only a GraphQL request is scanned; a REST comment may mention one. A
 # command that names GraphQL anywhere (a script posting to it, say) is.
-case "$(lower "$cmd")" in *graphql*) GQL_CALL=1 ;; esac
+# The words as the shell reads them, too: gra''phql is graphql.
+case "$(lower "$cmd ${WORDS[*]-}")" in *graphql*) GQL_CALL=1 ;; esac
 GQL_RE='mergePullRequest|enablePullRequestAutoMerge|mergeBranch|removeLabelsFromLabelable|clearLabelsFromLabelable|deleteLabel|updateLabel|updatePullRequest[^[:alnum:]]|updateIssue[^[:alnum:]]|updateIssueComment|deleteIssueComment|minimizeComment|updatePullRequestReview|deletePullRequestReview|updatePullRequestReviewComment|deletePullRequestReviewComment'
 
 all_text="$cmd"

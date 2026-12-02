@@ -108,6 +108,9 @@ printf '{"body":"Summary."}\n' > "$work/plain/body.json"
 mkdir -p "$work/q"
 printf 'mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\n' > "$work/q/q.graphql"
 printf 'Calls updateLabels() before mergePullRequest; see updateIssue(x).\n' > "$work/plain/names.md"
+printf '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}\n' > "$work/q/q.json"
+printf 'url = "https://api.github.com/graphql"\n' > "$work/q/cfg.txt"
+printf 'https://api.github.com/graphql\n' > "$work/q/urls.txt"
 
 # --- Running the hook -------------------------------------------------------
 
@@ -187,6 +190,20 @@ sh_no "GraphQL mutation in a heredoc on stdin" \
     $'gh api graphql --input - <<\'EOF\'\n{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}\nEOF' 'GraphQL'
 sh_no "GraphQL mutation by a script, beside a REST comment" \
     "gh api repos/acme/app/issues/1/comments -f body=x; python3 -c 'post(\"https://api.github.com/graphql\", \"mutation { mergePullRequest }\")'" 'GraphQL'
+# Calls the guard cannot fully parse count as GraphQL.
+sh_no "GraphQL, clustered -iX" "gh api -iX POST gra''phql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL, clustered -iq" "gh api -iq .data gra''phql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL, clustered flags and a variable path" 'gh api -iX POST "$EP" --input q.json' 'GraphQL' "$work/q"
+sh_no "GraphQL, a second path" "gh api repos/acme/app/issues/1/comments gra''phql -f query='mutation { mergePullRequest }'" 'GraphQL'
+sh_no "GraphQL, curl URL from a config file" \
+    'curl -K cfg.txt -d @q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl -sK" \
+    'curl -sK cfg.txt -d @q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl --next" \
+    'curl -d @q.json https://api.github.com/repos/acme/app/issues/1/comments --next -d @q.json https://api.github.com/x' 'GraphQL' "$work/q"
+sh_no "GraphQL, wget URLs from a file" \
+    'wget -i urls.txt --post-file q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, host in capitals" 'curl -d @q.json https://API.GITHUB.COM/GRAPHQL' 'GraphQL' "$work/q"
 # A REST comment that only names a mutation runs none.
 sh_ok "REST comment naming mutations, from a file" 'gh api repos/acme/app/issues/1/comments -F body=@names.md'
 sh_ok "REST comment naming mutations, inline" \
