@@ -490,10 +490,10 @@ payload_of() {
 }
 POSTS_TEXT=0
 # 1 once a call is, or might be, a GraphQL request: gh api to a graphql
-# path or one the guard cannot read, with flags it does not know, curl or
-# wget to such a URL or to one read from a file, or a command that names
-# GraphQL anywhere. Only then is the text scanned for mutation names; a
-# REST comment may name them.
+# path or one the guard cannot read, or with flags it does not know; any
+# curl or wget to GitHub; or a command that names GraphQL anywhere. Only
+# then is the text scanned for mutation names; a REST comment by gh may
+# name them.
 GQL_CALL=0
 MERGE_CHECKED=0
 # Calls that post or change something, and the new PR comments among them
@@ -759,19 +759,11 @@ api_path_rules() {   # $1 method $2 path $3 payload text $4 1 if part of it is u
 
 # curl or wget to GitHub: data files, method and the API paths it names.
 web_call() {
-    local tool="$1" w method="" seg p text="" bad=0 c
-    shift
-    seg=" $* "
+    local w method="" seg=" $* " p text="" bad=0 c
     PAY_BODY=""; PAY_HAS_BODY=0
     case "$(lower "$seg")" in *github.com*|*api.github*) ;; *) return 0 ;; esac
     while [ "$#" -gt 0 ]; do
         w="$1"; shift
-        # URLs or data read from a config or URL file, or a second request
-        # (curl -K, --next; wget -i, -e): where it goes cannot be told.
-        case "$tool:$w" in
-            curl:-K*|curl:--config*|curl:--next|curl:-:|curl:--request-target*|curl:-[!-]*K*) GQL_CALL=1 ;;
-            wget:-i*|wget:--input-file*|wget:-e*|wget:--execute*|wget:-B*|wget:--base*|wget:--config*|wget:-[!-]*[ieB]*) GQL_CALL=1 ;;
-        esac
         case "$w" in
             -X|--request) method="${1:-}"; shift || true ;;
             -X?*) method="${w#-X}" ;;
@@ -797,14 +789,10 @@ web_call() {
     [ -n "$method" ] || method=POST   # cannot tell from flags alone; assume a write
     method="$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')"
     [ "$method" = GET ] || { POSTS_TEXT=1; POSTERS=$((POSTERS + 1)); }
-    # GraphQL unless every GitHub API URL it names is a literal REST path.
-    case "$(lower "$seg")" in *graphql*) GQL_CALL=1 ;; esac
-    c=0
-    for p in $(printf '%s\n' "$seg" | grep -oiE 'api\.github\.com/[^[:space:]"#'"'"']*' || true); do
-        c=1
-        case "$p" in api.github.com/*) rest_path "${p#api.github.com/}" || GQL_CALL=1 ;; *) GQL_CALL=1 ;; esac
-    done
-    [ "$c" = 1 ] || GQL_CALL=1
+    # curl and wget expand, read and redirect URLs in too many ways
+    # (braces, --variable, config files, a Host header) to tell REST from
+    # GraphQL: every call is scanned for mutation names.
+    GQL_CALL=1
     for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/repos/[^[:space:]"#]+' || true); do
         api_path_rules "$method" "${p#api.github.com/}" "$text" "$bad"
     done
@@ -838,7 +826,7 @@ while [ "$i" -lt "$nw" ]; do
             case "$b" in
                 cd|pushd) CD_SEEN=1; change_dir "${rest[0]:-}" ;;
                 popd) CD_SEEN=1; CUR_DIR="" ;;
-                curl|wget) web_call "$b" ${rest[@]+"${rest[@]}"} ;;
+                curl|wget) web_call ${rest[@]+"${rest[@]}"} ;;
                 gh)
                     if [ "${#rest[@]}" -gt 0 ]; then
                         a="${rest[0]}"; s="${rest[1]:-}"

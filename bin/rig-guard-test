@@ -203,13 +203,19 @@ sh_no "GraphQL, curl --next" \
     'curl -d @q.json https://api.github.com/repos/acme/app/issues/1/comments --next -d @q.json https://api.github.com/x' 'GraphQL' "$work/q"
 sh_no "GraphQL, wget URLs from a file" \
     'wget -i urls.txt --post-file q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl brace expansion" "curl -d @q.json 'https://api.github.com/{gr}aphql'" 'GraphQL' "$work/q"
+sh_no "GraphQL, curl --variable and --expand-url" \
+    "curl --variable P@urls.txt --expand-url -d @q.json 'https://api.github.com/{{P}}'" 'GraphQL' "$work/q"
+sh_no "GraphQL, curl by address with a Host header" \
+    "curl -k -H 'Host: api.github.com' -d @q.json https://192.0.2.1/%67raphql https://api.github.com/repos/acme/app/issues/1/comments" 'GraphQL' "$work/q"
+# curl and wget are always scanned, even to a REST path.
+sh_no "curl REST comment naming mutations" \
+    'curl -d @names.md https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL'
 sh_no "GraphQL, host in capitals" 'curl -d @q.json https://API.GITHUB.COM/GRAPHQL' 'GraphQL' "$work/q"
 # A REST comment that only names a mutation runs none.
 sh_ok "REST comment naming mutations, from a file" 'gh api repos/acme/app/issues/1/comments -F body=@names.md'
 sh_ok "REST comment naming mutations, inline" \
     "gh api repos/acme/app/issues/1/comments -f body='Renames updateLabels() and calls mergePullRequest.'"
-sh_ok "REST comment naming mutations, by curl" \
-    'curl -d @names.md https://api.github.com/repos/acme/app/issues/1/comments'
 sh_ok "gh pr comment naming mutations" 'gh pr comment 1 --repo acme/app --body-file names.md'
 sh_no "GraphQL mergeBranch" "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'" 'GraphQL'
 
