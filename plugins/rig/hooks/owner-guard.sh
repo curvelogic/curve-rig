@@ -489,6 +489,10 @@ payload_of() {
     head -c 1048576 -- "$f"
 }
 POSTS_TEXT=0
+# 1 once a call is, or might be, a GraphQL request: gh api to a graphql
+# path or one the guard cannot read, curl or wget to such a URL. Only then
+# is the text scanned for mutation names; a REST comment may name them.
+GQL_CALL=0
 MERGE_CHECKED=0
 # Calls that post or change something, and the new PR comments among them
 # (for a verdict line, which must be the one and only such call).
@@ -661,7 +665,16 @@ gh_api() {
     [ "$method" = GET ] || { POSTS_TEXT=1; POSTERS=$((POSTERS + 1)); }
     path="${path#/}"; path="${path#https://api.github.com/}"
     api_path_rules "$method" "$path" "$text" "$bad"
-    if [ "$path" = graphql ]; then POSTS_TEXT=1; fi
+    case "$(lower "$path")" in *graphql*) POSTS_TEXT=1 ;; esac
+    rest_path "$path" || GQL_CALL=1
+}
+
+# True if $1 is a literal REST path, plainly not the GraphQL endpoint.
+rest_path() {
+    local p="${1%%\?*}"
+    [[ "$p" =~ ^[A-Za-z0-9_./{}-]+$ ]] || return 1
+    case "$(lower "$p")" in *graphql*) return 1 ;; esac
+    return 0
 }
 
 # What a REST call of METHOD to PATH may do, for gh api and curl alike.
@@ -770,6 +783,13 @@ web_call() {
     [ -n "$method" ] || method=POST   # cannot tell from flags alone; assume a write
     method="$(printf '%s' "$method" | tr '[:lower:]' '[:upper:]')"
     [ "$method" = GET ] || { POSTS_TEXT=1; POSTERS=$((POSTERS + 1)); }
+    # GraphQL unless every GitHub API URL it names is a literal REST path.
+    case "$(lower "$seg")" in *graphql*) GQL_CALL=1 ;; esac
+    c=0
+    for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/[^[:space:]"#'"'"']*' || true); do
+        c=1; rest_path "${p#api.github.com/}" || GQL_CALL=1
+    done
+    [ "$c" = 1 ] || GQL_CALL=1
     for p in $(printf '%s\n' "$seg" | grep -oE 'api\.github\.com/repos/[^[:space:]"#]+' || true); do
         api_path_rules "$method" "${p#api.github.com/}" "$text" "$bad"
     done
@@ -827,6 +847,9 @@ while [ "$i" -lt "$nw" ]; do
 done
 
 # GraphQL mutations name no PR or comment the guard can read: refuse them.
+# Only a GraphQL request is scanned; a REST comment may mention one. A
+# command that names GraphQL anywhere (a script posting to it, say) is.
+case "$(lower "$cmd")" in *graphql*) GQL_CALL=1 ;; esac
 GQL_RE='mergePullRequest|enablePullRequestAutoMerge|mergeBranch|removeLabelsFromLabelable|clearLabelsFromLabelable|deleteLabel|updateLabel|updatePullRequest[^[:alnum:]]|updateIssue[^[:alnum:]]|updateIssueComment|deleteIssueComment|minimizeComment|updatePullRequestReview|deletePullRequestReview|updatePullRequestReviewComment|deletePullRequestReviewComment'
 
 all_text="$cmd"
@@ -843,7 +866,7 @@ for f in ${POST_FILES[@]+"${POST_FILES[@]}"}; do
     fi
 done
 
-if [ "$POSTS_TEXT" = 1 ] && grep -qE "$GQL_RE" <<<"$all_text"; then
+if [ "$POSTS_TEXT" = 1 ] && [ "$GQL_CALL" = 1 ] && grep -qE "$GQL_RE" <<<"$all_text"; then
     refuse "this runs a GraphQL mutation that merges, changes labels or edits or deletes a PR, issue, comment or review. It names nothing the guard can check, so it is refused. Use gh pr, gh api with a REST path, or the GitHub MCP tools."
 fi
 

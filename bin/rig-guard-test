@@ -107,6 +107,7 @@ printf '{"labels":[]}\n' > "$work/plain/clear.json"
 printf '{"body":"Summary."}\n' > "$work/plain/body.json"
 mkdir -p "$work/q"
 printf 'mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\n' > "$work/q/q.graphql"
+printf 'Calls updateLabels() before mergePullRequest; see updateIssue(x).\n' > "$work/plain/names.md"
 
 # --- Running the hook -------------------------------------------------------
 
@@ -176,6 +177,23 @@ sh_no "Merges API by curl" 'curl -d "{}" https://api.github.com/repos/acme/app/m
 sh_no "GraphQL merge mutation" \
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'" 'GraphQL'
 sh_no "GraphQL auto-merge mutation" 'gh api graphql -F query=@q.graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation, leading slash" "gh api /graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL mutation, path from a variable" "gh api \"\$EP\" -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL mutation by curl" \
+    "curl -d '{\"query\":\"mutation { updateLabel(input: {}) { clientMutationId } }\"}' https://api.github.com/graphql" 'GraphQL'
+sh_no "GraphQL mutation by curl, from a file" 'curl -d @q.graphql https://api.github.com/graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation from --input" 'gh api graphql --input q.graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation in a heredoc on stdin" \
+    $'gh api graphql --input - <<\'EOF\'\n{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}\nEOF' 'GraphQL'
+sh_no "GraphQL mutation by a script, beside a REST comment" \
+    "gh api repos/acme/app/issues/1/comments -f body=x; python3 -c 'post(\"https://api.github.com/graphql\", \"mutation { mergePullRequest }\")'" 'GraphQL'
+# A REST comment that only names a mutation runs none.
+sh_ok "REST comment naming mutations, from a file" 'gh api repos/acme/app/issues/1/comments -F body=@names.md'
+sh_ok "REST comment naming mutations, inline" \
+    "gh api repos/acme/app/issues/1/comments -f body='Renames updateLabels() and calls mergePullRequest.'"
+sh_ok "REST comment naming mutations, by curl" \
+    'curl -d @names.md https://api.github.com/repos/acme/app/issues/1/comments'
+sh_ok "gh pr comment naming mutations" 'gh pr comment 1 --repo acme/app --body-file names.md'
 sh_no "GraphQL mergeBranch" "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'" 'GraphQL'
 
 refused "MCP merge, unheld" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":1,"merge_method":"squash","expectedHeadSha":"abc"}')" 'never merge'
