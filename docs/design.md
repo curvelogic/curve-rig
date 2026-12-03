@@ -212,7 +212,10 @@ Nothing else is required; a repo with none of these is left alone.
   to the reviewed head is GitHub's, not shell parsing's. The workflow
   counts only comments from the login agents act as, reads them as data,
   runs rig's script only at a commit on rig's `main`, and turns a pass on
-  a held PR into `pending`. Residual risk: agents act as the owner's
+  a held PR into `pending`. It does the same for a PR opened by anyone
+  but the reviewer's login or a login in the caller's `authors` input
+  (default `dependabot[bot]`): whatever a verdict says, such a PR never
+  gets `success`, and the owner merges it. Residual risk: agents act as the owner's
   account, so any agent with that token can post a `pass` line, as it
   could call a merge endpoint before, and the ruleset's owner bypass is
   the account's. The guard is the boundary for those calls, and it now
