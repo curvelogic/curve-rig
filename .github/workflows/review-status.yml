@@ -17,12 +17,17 @@
 #       with:
 #         rig-ref: <the same sha>
 #         reviewer: <the login agents act as>
+#         # optional; the default is dependabot[bot]
+#         authors: <space-separated logins>
 #       permissions:
 #         statuses: write
 #         pull-requests: read
 #         issues: read
 #
-# The comment is read as data: nothing from the PR is checked out or run.
+# A pass gives `success` only on a PR opened by the reviewer's login or
+# one of `authors`; any other author's PR stays `pending`, and the owner
+# merges it. The comment is read as data: nothing from the PR is checked
+# out or run.
 
 name: rig-review status
 
@@ -40,6 +45,14 @@ on:
           The login agents act as. Only a verdict comment from it counts.
         required: true
         type: string
+      authors:
+        description: >-
+          Space-separated logins, besides `reviewer`, whose PRs a pass can
+          make `success`. A pass on a PR anyone else opened stays
+          `pending`, and the owner merges it. Empty for none.
+        required: false
+        type: string
+        default: dependabot[bot]
 
 permissions: {}
 
@@ -67,9 +80,15 @@ jobs:
       - name: Check inputs
         env:
           RIG_REF: ${{ inputs.rig-ref }}
+          RIG_AUTHORS: ${{ inputs.authors }}
         run: |
           [[ "$RIG_REF" =~ ^[0-9a-f]{40}$ ]] ||
             { echo "::error::rig-ref must be a full commit SHA"; exit 1; }
+          set -f   # split the list into logins; expand no globs
+          for a in $RIG_AUTHORS; do
+            [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$ ]] ||
+              { echo "::error::authors must be GitHub logins"; exit 1; }
+          done
 
       - name: Check out rig
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,6 +117,7 @@ jobs:
           RIG_PR: ${{ github.event.issue.number }}
           RIG_COMMENTER: ${{ github.event.comment.user.login }}
           RIG_REVIEWER: ${{ inputs.reviewer }}
+          RIG_AUTHORS: ${{ inputs.authors }}
           RIG_COMMENT_BODY: ${{ github.event.comment.body }}
           RIG_COMMENT_URL: ${{ github.event.comment.html_url }}
         run: |

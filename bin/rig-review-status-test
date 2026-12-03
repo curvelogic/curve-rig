@@ -66,11 +66,14 @@ HEAD=1111111111111111111111111111111111111111
 OLD=2222222222222222222222222222222222222222
 URL=https://github.com/acme/app/pull/1#issuecomment-1
 
-# fixture STATE LABELS BODY [COMMENTS REVIEWS REVIEW_COMMENTS]: PR 1.
+# fixture STATE LABELS BODY [COMMENTS REVIEWS REVIEW_COMMENTS]: PR 1,
+# opened by $AUTHOR (default: the reviewer's login).
 fixture() {
     rm -rf "$FAKE_GH"; mkdir -p "$FAKE_GH"
     local b="$FAKE_GH/repos_acme_app"
-    jq -n --arg s "$1" --arg h "$HEAD" '{state: $s, head: {sha: $h}}' > "${b}_pulls_1.json"
+    jq -n --arg s "$1" --arg h "$HEAD" --arg a "${AUTHOR-agent}" \
+        '{state: $s, head: {sha: $h}} + (if $a == "" then {} else {user: {login: $a}} end)' \
+        > "${b}_pulls_1.json"
     jq -n --argjson l "$2" --arg body "$3" '{labels: $l, body: $body}' > "${b}_issues_1.json"
     printf '%s\n' "${4:-[]}" > "${b}_issues_1_comments.json"
     printf '%s\n' "${5:-[]}" > "${b}_pulls_1_reviews.json"
@@ -78,9 +81,11 @@ fixture() {
 }
 
 # run BODY [COMMENTER]: exit status in $st, posted statuses in $posted.
+# RIG_AUTHORS is passed on only if $AUTHORS is set.
 run() {
     st=0
     env -i FAKE_GH="$FAKE_GH" PATH="$fake:$PATH" HOME="$work" RIG_REPO=acme/app RIG_PR=1 \
+        ${AUTHORS+RIG_AUTHORS="$AUTHORS"} \
         RIG_COMMENTER="${2:-agent}" RIG_REVIEWER=Agent RIG_COMMENT_URL="$URL" \
         RIG_COMMENT_BODY="$1" "$SCRIPT" >"$work/out" 2>&1 || st=$?
     posted="$(cat "$FAKE_GH/posted" 2>/dev/null || true)"
@@ -144,6 +149,34 @@ fixture open '[]' 'A change.' '[{"body":"No `Do not merge — owner review` hold
 posts "pass, hold line only quoted" "$(line pass "$HEAD")" 'success|passed'
 fixture open '[{"name":"Owner-Review"}]' 'A change.'
 posts "fail on a held PR stays failure" "$(line fail "$HEAD")" 'failure|not passed'
+
+# --- Who opened the PR ------------------------------------------------------
+
+AUTHOR=outsider fixture open '[]' 'A change.'
+posts "pass on an outside author's PR → pending" "$(line pass "$HEAD")" \
+    'pending|passed, but opened by outsider; the owner merges'
+posts "wait on an outside author's PR" "$(line wait "$HEAD")" 'pending|awaiting the owner'
+posts "fail on an outside author's PR" "$(line fail "$HEAD")" 'failure|not passed'
+AUTHOR=AGENT fixture open '[]' 'A change.'
+posts "the reviewer's own PR, another case" "$(line pass "$HEAD")" 'success|passed'
+AUTHOR='dependabot[bot]' fixture open '[]' 'A change.'
+posts "dependabot[bot]'s PR, default authors" "$(line pass "$HEAD")" 'success|passed'
+AUTHORS='' posts "dependabot[bot]'s PR, empty authors" "$(line pass "$HEAD")" \
+    'pending|passed, but opened by dependabot[bot]; the owner merges'
+AUTHOR='renovate[bot]' fixture open '[]' 'A change.'
+AUTHORS=$'helper\nRenovate[bot]' posts "a custom authors list" "$(line pass "$HEAD")" 'success|passed'
+AUTHORS='helper dependabot[bot]' posts "an author not in a custom list" "$(line pass "$HEAD")" \
+    'pending|passed, but opened by renovate[bot]; the owner merges'
+AUTHOR=outsider fixture open '[{"name":"owner-review"}]' 'A change.'
+posts "an outside author's held PR" "$(line pass "$HEAD")" \
+    'pending|passed, but opened by outsider; the owner merges'
+AUTHOR='' fixture open '[]' 'A change.'
+nothing "pass, author unreadable" "$(line pass "$HEAD")" 1
+AUTHOR='a;b' fixture open '[]' 'A change.'
+nothing "pass, author not a login" "$(line pass "$HEAD")" 1
+fixture open '[]' 'A change.'
+AUTHORS='helper bad;login' nothing "authors not logins" "$(line pass "$HEAD")" 1
+AUTHORS='*' nothing "authors a glob" "$(line pass "$HEAD")" 1
 
 # --- Fails closed --------------------------------------------------------
 
