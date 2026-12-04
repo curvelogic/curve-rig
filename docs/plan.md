@@ -59,9 +59,11 @@ org-level tracker. rig has no beads store of its own (see `CLAUDE.md`).
 - CI: `bin/rig-check` on every PR; a separate `pull_request_target`
   workflow runs the base branch's `bin/rig-denylist-check` over history,
   paths, metadata and refs, with the secret held in a `denylist`
-  environment restricted to `main`. A tag ruleset forbids updating or
-  deleting tags, so a release tag cannot be moved under a member that pins
-  it.
+  environment restricted to `main`. It scans PRs from this repository's
+  own branches only, so a fork cannot probe the list through the public
+  result; every push to `main` is scanned. A tag ruleset forbids
+  updating or deleting tags, so a release tag cannot be moved under a
+  member that pins it.
 - First independent security review done; its findings fixed (trusted
   owners, `startup` matcher, pinned and digest-checked downloads, deadline
   and restore-on-kill, stdin isolation, safe exclude patterns, stricter

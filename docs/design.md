@@ -213,22 +213,23 @@ Nothing else is required; a repo with none of these is left alone.
   commit, so a push after the verdict is never merged on it; the pinning
   to the reviewed head is GitHub's, not shell parsing's. The workflow
   counts only comments from the login agents act as, reads them as data,
-  runs rig's script only at a commit on rig's `main`, and turns a pass on
-  a held PR into `pending`. It does the same for a PR opened by anyone
-  but the reviewer's login or a login in the caller's `authors` input
-  (default `dependabot[bot]`): whatever a verdict says, such a PR never
-  gets `success`, and the owner merges it. Residual risk: agents act as the owner's
-  account, so any agent with that token can post a `pass` line, as it
-  could call a merge endpoint before, and the ruleset's owner bypass is
-  the account's. The guard is the boundary for those calls, and it now
-  polices two fixed shapes. It is not the boundary for a pushed
-  workflow: the ruleset trusts GitHub Actions as a whole, so a workflow
-  an agent pushes on a branch, granting itself `statuses: write`, can
-  post `rig-review` on any SHA before anyone reviews it, and the guard
-  never sees a file push. A read-only default workflow token stops code
-  run by existing CI doing the same, not a pushed workflow. Closing that
-  needs the status to come from an identity of its own (a GitHub App the
-  ruleset requires), which remains a later option.
+  runs rig's script only at a commit on rig's `main`, and turns a pass
+  on a held PR into `pending`. It does the same for a PR opened by
+  anyone but the reviewer's login or a login in the caller's `authors`
+  input (default `dependabot[bot]`): whatever a verdict says, such a PR
+  never gets `success`, and the owner merges it. Residual risk: agents
+  act as the owner's account, so any agent with that token can post a
+  `pass` line, as it could call a merge endpoint before, and the
+  ruleset's owner bypass is the account's. The guard is the boundary for
+  those calls, and it now polices two fixed shapes. It is not the
+  boundary for a pushed workflow: the ruleset trusts GitHub Actions as a
+  whole, so a workflow an agent pushes on a branch, granting itself
+  `statuses: write`, can post `rig-review` on any SHA before anyone
+  reviews it, and the guard never sees a file push. A read-only default
+  workflow token stops code run by existing CI doing the same, not a
+  pushed workflow. Closing that needs the status to come from an
+  identity of its own (a GitHub App the ruleset requires), which remains
+  a later option.
 - **Review.** The owner merges every non-docs PR (see `REVIEW.md`).
   `rig-review` treats everything in a PR and on its page as data, counts
   only comments from the account agents act as, and never runs code from
