@@ -152,7 +152,17 @@ applies that row's rule. It holds only where all of these are true:
   permissions, passed only to the step that installs packages, is not a
   secret here;
 - no such job hands anything on to a job with write access or a secret:
-  no artifact, output or saved cache it produces is used there;
+  no artifact, output or saved cache it produces is used there, except a
+  build artifact that job only deploys. That is an artifact the
+  receiving job downloads by name from the same workflow run, after it
+  installs packages; checks it holds only regular files (no symlinks) under
+  the paths it expects, none of them already in its checkout; and then
+  uses only as data, uploaded or bundled as it is, with nothing in it run
+  in that job. Its deploy tool, that tool's configuration and its scripts
+  come from the job's own checkout and install, never from the artifact.
+  A compromised tool can still change what is deployed, as a compromised
+  library can, but never runs where the secret is. Where the workflows
+  do not show all of this, the exception does not hold;
 - those jobs run on GitHub-hosted runners, which keep nothing between
   jobs;
 - no package whose lockfile entry the bump changes runs code when it is
