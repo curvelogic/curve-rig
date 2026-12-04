@@ -7,6 +7,10 @@
 # fetched only as data for git to read — nothing from the PR is executed.
 # The PR's title and description are public too: they are scanned on every
 # edit, passed through the environment, never into the script.
+# Only PRs from branches of this repository are scanned: the repository is
+# public, so a fork PR could use the public pass/fail to probe which names
+# are on the list. Fork PRs are owner-merged anyway, and every push to main
+# is still scanned.
 
 name: Denylist
 
@@ -21,6 +25,9 @@ permissions:
 
 jobs:
   scan:
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     environment: denylist
     steps:
