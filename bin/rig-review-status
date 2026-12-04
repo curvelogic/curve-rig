@@ -14,6 +14,9 @@
 #   RIG_REVIEWER      the login agents act as: only its comments count
 #   RIG_COMMENT_BODY  the comment's text
 #   RIG_COMMENT_URL   the comment's web URL, the status's link
+#   RIG_AUTHORS       optional: space-separated logins, besides
+#                     RIG_REVIEWER, whose PRs a pass can make `success`
+#                     (unset: dependabot[bot]; empty: none)
 #
 # The comment counts only if it carries exactly one verdict line, a whole
 # line of its own:
@@ -21,9 +24,11 @@
 #   <!-- rig-review-verdict pass|wait|fail <40-hex head SHA> [<note>] -->
 #
 # and that SHA is the open PR's current head. Then it posts, on that SHA:
-#   pass → success, unless the PR is held (the owner-review label, or an
-#          unquoted "Do not merge — owner review" line in its body,
-#          comments or reviews), which gives pending;
+#   pass → success, unless the PR was opened by a login other than
+#          RIG_REVIEWER or one in RIG_AUTHORS, or is held (the
+#          owner-review label, or an unquoted "Do not merge — owner
+#          review" line in its body, comments or reviews): either gives
+#          pending, and the owner merges;
 #   wait → pending (the owner merges, or a second review is due);
 #   fail → failure (sent back or escalated).
 # A status belongs to its commit, so a push after the verdict leaves the
@@ -44,6 +49,8 @@ unquote() {
     # shellcheck disable=SC2016 # the backticks are literal
     sed -e 's/“/"/g' -e 's/”/"/g' -e 's/`[^`]*`//g' -e 's/"[^"]*"//g'
 }
+# A GitHub login, or an app's bot account (dependabot[bot]).
+LOGIN_RE='^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$'
 VERDICT_RE='^<!-- rig-review-verdict (pass|wait|fail) ([0-9a-f]{40})( ([A-Za-z0-9._-]{1,40}))? -->$'
 
 say() { printf 'rig-review-status: %s\n' "$*"; }
@@ -55,9 +62,13 @@ done
 RIG_COMMENT_BODY="${RIG_COMMENT_BODY:-}"
 [[ "$RIG_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "RIG_REPO is not OWNER/REPO"
 [[ "$RIG_PR" =~ ^[0-9]+$ ]] || die "RIG_PR is not a number"
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+read -r -a authors <<<"$(printf '%s' "${RIG_AUTHORS-dependabot[bot]}" | tr '\r\n\t' '   ')" || true
+for a in "${authors[@]}"; do
+    [[ "$a" =~ $LOGIN_RE ]] || die "RIG_AUTHORS has $a, which is not a login"
+done
 
-if [ "$(printf '%s' "$RIG_COMMENTER" | tr '[:upper:]' '[:lower:]')" \
-    != "$(printf '%s' "$RIG_REVIEWER" | tr '[:upper:]' '[:lower:]')" ]; then
+if [ "$(lower "$RIG_COMMENTER")" != "$(lower "$RIG_REVIEWER")" ]; then
     say "comment by $RIG_COMMENTER, not the reviewer's login; ignored"
     exit 0
 fi
@@ -82,6 +93,17 @@ if [ "$sha" != "$head" ]; then
     exit 0
 fi
 
+# Whether the PR's author may have a pass made success: the reviewer's
+# login or one in RIG_AUTHORS, compared ignoring case.
+author_allowed() {
+    local a
+    [ "$(lower "$1")" = "$(lower "$RIG_REVIEWER")" ] && return 0
+    for a in "${authors[@]}"; do
+        [ "$(lower "$1")" = "$(lower "$a")" ] && return 0
+    done
+    return 1
+}
+
 # Why the PR is held, if it is; fails if any part cannot be read.
 hold_reason() {
     local issue text out p
@@ -103,7 +125,13 @@ hold_reason() {
 
 case "$verdict" in
     pass)
-        why="$(hold_reason)" || die "could not read $RIG_REPO#$RIG_PR to check it for a hold"
+        author="$(jq -r '.user.login // ""' <<<"$pr")" || author=""
+        [[ "$author" =~ $LOGIN_RE ]] || die "could not read the author of $RIG_REPO#$RIG_PR"
+        if author_allowed "$author"; then
+            why="$(hold_reason)" || die "could not read $RIG_REPO#$RIG_PR to check it for a hold"
+        else
+            why="opened by $author; the owner merges"
+        fi
         if [ -n "$why" ]; then
             st=pending; desc="passed, but $why"
         else

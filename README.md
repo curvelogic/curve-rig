@@ -84,10 +84,13 @@ on it:
    (`plugins/rig/agents/rig-review.md` → *Verdict*).
 2. A member workflow calling `.github/workflows/review-status.yml` reads
    each new comment from the login agents act as. It turns the line into
-   the `rig-review` commit status on that SHA: `success` for `pass`
-   (`pending` if the PR is held), `pending` for `wait`, and `failure` for
-   `fail`. It posts nothing for a SHA that is not the PR's current head
-   (`bin/rig-review-status`).
+   the `rig-review` commit status on that SHA: `success` for `pass`,
+   `pending` for `wait`, and `failure` for `fail`. A `pass` gives
+   `pending` instead if the PR is held, or if anyone but the reviewer's
+   login or a login in the caller's `authors` input (by default
+   `dependabot[bot]`) opened it: such a PR never gets `success`, whatever
+   the verdict says. It posts nothing for a SHA that is not the PR's
+   current head (`bin/rig-review-status`).
 3. On a pass that `REVIEW.md` lets agents merge, `rig-review` switches on
    auto-merge through the cloud session's proxy route
    (`PUT repos/OWNER/REPO/pulls/<n>/ccr/auto_merge`, with the
@@ -102,7 +105,8 @@ on it:
 
 Who merges what is unchanged: `REVIEW.md` still decides it. A PR the
 owner merges gets a `wait` line, so its status stays `pending`, and the
-owner merges it by hand, bypassing the ruleset.
+owner merges it by hand, bypassing the ruleset. So does a PR opened by
+anyone outside the reviewer's login and `authors`.
 
 The owner guard holds agents to two shapes: the auto-merge switch, and a
 new PR comment carrying a `pass` line. It allows each only for a PR that
@@ -130,6 +134,8 @@ was meant.
       with:
         rig-ref: <the same sha>
         reviewer: <the login agents act as>
+        # optional; the default is dependabot[bot]
+        authors: <space-separated logins>
       permissions:
         statuses: write
         pull-requests: read
