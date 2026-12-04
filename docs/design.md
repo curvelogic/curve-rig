@@ -184,7 +184,9 @@ Nothing else is required; a repo with none of these is left alone.
 - **The denylist secret** lives in a `denylist` environment restricted to
   `main`. PRs are scanned by a `pull_request_target` workflow that runs the
   base branch's scanner over the PR's commits as data; no PR code runs with
-  the secret. A common word on the list would be masked as `***` wherever
+  the secret. It scans only PRs from this repository's own branches, so a
+  fork cannot probe the list through the public result; every push to
+  `main` is scanned. A common word on the list would be masked as `***` wherever
   it appears in public logs, revealing it — keep entries distinctive.
 - **Owner signals.** Agents act on GitHub under the owner's login, so
   nothing posted from it shows who wrote it. An owner decision counts only
