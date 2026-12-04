@@ -99,6 +99,15 @@ git -C "$work/topic" remote set-url origin https://github.com/acme/app
 git init -q "$work/fork"
 git -C "$work/fork" remote add origin https://github.com/someone/app.git
 git -C "$work/fork" remote add upstream https://github.com/acme/app.git
+# Checkouts where gh fills a placeholder with "graphql": a branch named
+# graphql, a remote repository named graphql, and an owner of "..".
+git clone -q "$work/app" "$work/gqlbranch" 2>/dev/null
+git -C "$work/gqlbranch" checkout -q -b graphql
+git -C "$work/gqlbranch" remote set-url origin https://github.com/acme/app
+git init -q "$work/gqlrepo"
+git -C "$work/gqlrepo" remote add origin https://github.com/acme/graphql.git
+git init -q "$work/dotowner"
+git -C "$work/dotowner" remote add origin https://github.com/../graphql.git
 mkdir -p "$work/plain"
 
 printf 'hold released, merging\n' > "$work/plain/release.md"
@@ -107,6 +116,10 @@ printf '{"labels":[]}\n' > "$work/plain/clear.json"
 printf '{"body":"Summary."}\n' > "$work/plain/body.json"
 mkdir -p "$work/q"
 printf 'mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }\n' > "$work/q/q.graphql"
+printf 'Calls updateLabels() before mergePullRequest; see updateIssue(x).\n' > "$work/plain/names.md"
+printf '{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}\n' > "$work/q/q.json"
+printf 'url = "https://api.github.com/graphql"\n' > "$work/q/cfg.txt"
+printf 'https://api.github.com/graphql\n' > "$work/q/urls.txt"
 
 # --- Running the hook -------------------------------------------------------
 
@@ -176,6 +189,63 @@ sh_no "Merges API by curl" 'curl -d "{}" https://api.github.com/repos/acme/app/m
 sh_no "GraphQL merge mutation" \
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'" 'GraphQL'
 sh_no "GraphQL auto-merge mutation" 'gh api graphql -F query=@q.graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation, leading slash" "gh api /graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL mutation, path from a variable" "gh api \"\$EP\" -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL mutation by curl" \
+    "curl -d '{\"query\":\"mutation { updateLabel(input: {}) { clientMutationId } }\"}' https://api.github.com/graphql" 'GraphQL'
+sh_no "GraphQL mutation by curl, from a file" 'curl -d @q.graphql https://api.github.com/graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation from --input" 'gh api graphql --input q.graphql' 'GraphQL' "$work/q"
+sh_no "GraphQL mutation in a heredoc on stdin" \
+    $'gh api graphql --input - <<\'EOF\'\n{"query":"mutation { mergePullRequest(input: {}) { clientMutationId } }"}\nEOF' 'GraphQL'
+sh_no "GraphQL mutation by a script, beside a REST comment" \
+    "gh api repos/acme/app/issues/1/comments -f body=x; python3 -c 'post(\"https://api.github.com/graphql\", \"mutation { mergePullRequest }\")'" 'GraphQL'
+# Calls the guard cannot fully parse count as GraphQL.
+sh_no "GraphQL, clustered -iX" "gh api -iX POST gra''phql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL, clustered -iq" "gh api -iq .data gra''phql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'" 'GraphQL'
+sh_no "GraphQL, clustered flags and a variable path" 'gh api -iX POST "$EP" --input q.json' 'GraphQL' "$work/q"
+sh_no "GraphQL, a second path" "gh api repos/acme/app/issues/1/comments gra''phql -f query='mutation { mergePullRequest }'" 'GraphQL'
+sh_no "GraphQL, curl URL from a config file" \
+    'curl -K cfg.txt -d @q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl -sK" \
+    'curl -sK cfg.txt -d @q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl --next" \
+    'curl -d @q.json https://api.github.com/repos/acme/app/issues/1/comments --next -d @q.json https://api.github.com/x' 'GraphQL' "$work/q"
+sh_no "GraphQL, wget URLs from a file" \
+    'wget -i urls.txt --post-file q.json https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL' "$work/q"
+sh_no "GraphQL, curl brace expansion" "curl -d @q.json 'https://api.github.com/{gr}aphql'" 'GraphQL' "$work/q"
+sh_no "GraphQL, curl --variable and --expand-url" \
+    "curl --variable P@urls.txt --expand-url -d @q.json 'https://api.github.com/{{P}}'" 'GraphQL' "$work/q"
+sh_no "GraphQL, curl by address with a Host header" \
+    "curl -k -H 'Host: api.github.com' -d @q.json https://192.0.2.1/%67raphql https://api.github.com/repos/acme/app/issues/1/comments" 'GraphQL' "$work/q"
+# curl and wget are always scanned, even to a REST path.
+sh_no "curl REST comment naming mutations" \
+    'curl -d @names.md https://api.github.com/repos/acme/app/issues/1/comments' 'GraphQL'
+sh_no "GraphQL, host in capitals" 'curl -d @q.json https://API.GITHUB.COM/GRAPHQL' 'GraphQL' "$work/q"
+# gh fills {owner}, {repo} and {branch} from the checkout: a path that
+# starts with one, or could resolve through . or .., may be /graphql.
+MUT="-f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'"
+sh_no "GraphQL, {branch} on a branch named graphql" "gh api {branch} $MUT" 'GraphQL' "$work/gqlbranch"
+sh_no "GraphQL, {repo} with a remote named graphql" "gh api {repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, {repo} with --input" 'gh api {repo} --input ../q/q.json' 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, {repo} after a leading slash" "gh api /{repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, {repo} after two slashes" "gh api //{repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, {repo} in a full URL" "gh api https://api.github.com/{repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, a .. segment" "gh api repos/{owner}/../{repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, a . segment" "gh api ./{repo} $MUT" 'GraphQL' "$work/gqlrepo"
+sh_no "GraphQL, {owner} that is .." "gh api repos/{owner}/{repo} $MUT" 'GraphQL' "$work/dotowner"
+sh_no "GraphQL, URL-encoded path" "gh api %67raphql $MUT" 'GraphQL'
+sh_no "GraphQL, another --hostname" "gh api --hostname example.com repos/acme/app $MUT" 'GraphQL'
+sh_no "GraphQL, GH_HOST in the command" "GH_HOST=example.com gh api repos/acme/app $MUT" 'GraphQL'
+sh_no "GraphQL, by a gh alias" "gh q $MUT" 'GraphQL'
+sh_ok "REST comment naming mutations, {owner}/{repo}" \
+    "gh api repos/{owner}/{repo}/issues/1/comments -f body='Renames updateLabels() and calls mergePullRequest.'" "$work/app"
+sh_ok "REST comment naming mutations, --hostname github.com" \
+    "gh api --hostname github.com repos/acme/app/issues/1/comments -f body='Calls mergePullRequest.'"
+# A REST comment that only names a mutation runs none.
+sh_ok "REST comment naming mutations, from a file" 'gh api repos/acme/app/issues/1/comments -F body=@names.md'
+sh_ok "REST comment naming mutations, inline" \
+    "gh api repos/acme/app/issues/1/comments -f body='Renames updateLabels() and calls mergePullRequest.'"
+sh_ok "gh pr comment naming mutations" 'gh pr comment 1 --repo acme/app --body-file names.md'
 sh_no "GraphQL mergeBranch" "gh api graphql -f query='mutation { mergeBranch(input: {}) { clientMutationId } }'" 'GraphQL'
 
 refused "MCP merge, unheld" "$(mcp mcp__github__merge_pull_request '{"owner":"acme","repo":"app","pullNumber":1,"merge_method":"squash","expectedHeadSha":"abc"}')" 'never merge'
