@@ -156,9 +156,13 @@ applies that row's rule. It holds only where all of these are true:
   build artifact that job only deploys. That is an artifact the
   receiving job downloads by name from the same workflow run, after it
   installs packages; checks it holds only regular files (no symlinks) under
-  the paths it expects, none of them already in its checkout; and then
-  uses only as data, uploaded or bundled as it is, with nothing in it run
-  in that job. Its deploy tool, that tool's configuration and its scripts
+  the paths it expects, none of them already in its checkout, at or above
+  the deploy tool's working directory or config, or a file the deploy
+  tool, the package manager or a migration step could read as config or
+  run (a deploy-tool config or its redirect file, package manifests,
+  `.npmrc`, `node_modules`, env files, SQL); and then uses only as data,
+  uploaded or bundled as it is, with nothing in it run in that job. Its
+  deploy tool, that tool's configuration, its scripts and any migrations
   come from the job's own checkout and install, never from the artifact.
   A compromised tool can still change what is deployed, as a compromised
   library can, but never runs where the secret is. Where the workflows
