@@ -153,20 +153,34 @@ applies that row's rule. It holds only where all of these are true:
   secret here;
 - no such job hands anything on to a job with write access or a secret:
   no artifact, output or saved cache it produces is used there, except a
-  build artifact that job only deploys. That is an artifact the
-  receiving job downloads by name from the same workflow run, after it
-  installs packages; checks it holds only regular files (no symlinks) under
-  the paths it expects, none of them already in its checkout, at or above
-  the deploy tool's working directory or config, or a file the deploy
-  tool, the package manager or a migration step could read as config or
-  run (a deploy-tool config or its redirect file, package manifests,
-  `.npmrc`, `node_modules`, env files, SQL); and then uses only as data,
-  uploaded or bundled as it is, with nothing in it run in that job. Its
-  deploy tool, that tool's configuration, its scripts and any migrations
-  come from the job's own checkout and install, never from the artifact.
-  A compromised tool can still change what is deployed, as a compromised
-  library can, but never runs where the secret is. Where the workflows
-  do not show all of this, the exception does not hold;
+  build artifact that job only deploys. Caches stay barred, the package
+  manager's implicit cache save included. The workflows must show all of
+  these, or the exception does not hold:
+  - one job uploads the artifact, and the deploying job `needs:` that
+    job; no other job in the run uploads an artifact of that name;
+  - the deploying job downloads it by name from the same run, with a
+    pinned action, after it installs packages, into a fresh, empty
+    directory outside its checkout and every step's working directory;
+  - before anything else reads it, the job checks that it holds only
+    regular files (no symlinks) under the paths it expects; that none of
+    those paths is already in the checkout, or at or above any step's
+    working directory or the deploy tool's config; and that no file in
+    it is one any step of that job could read as config or code (a
+    deploy-tool config or a file redirecting to one, package manifests
+    and package-manager config, `node_modules`, `.git`, env files,
+    migrations, and the like). Only then does it copy the files into
+    place, or hand that directory to the deploy tool as what it uploads;
+  - the job uses the files only as data: uploaded as they are, or
+    bundled by a bundler that is not the bumped tool and, as configured,
+    runs nothing from its input (no macros, plugins or loaders that
+    evaluate it). Nothing in the job runs them;
+  - the deploy tool, its configuration, the job's scripts and any
+    migrations come from the job's own checkout and install.
+  A compromised build tool can still change what is deployed: its code
+  then runs with the deployed app's runtime secrets and data, as a
+  compromised library's does, and in any build or release step the
+  hosting platform runs. The exception only keeps it from running where
+  the deploy secret is;
 - those jobs run on GitHub-hosted runners, which keep nothing between
   jobs;
 - no package whose lockfile entry the bump changes runs code when it is
