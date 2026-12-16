@@ -187,7 +187,24 @@ applies that row's rule. It holds only where all of these are true:
   installed or built (npm lifecycle scripts, a Python build backend or
   `setup.py`, a Cargo `build.rs`, a native extension), judged from its
   old and new published packages, not from a lockfile flag alone. Such
-  code runs in every job that installs packages, secrets or not.
+  code runs in every job that installs packages, secrets or not. One
+  kind of build-time code is admitted, and only where the member's
+  `REVIEW.md` admits it in its own words: a Cargo build script, or a
+  proc-macro crate (whose code is the whole crate), and nothing else
+  that runs at build or install time. You read that code in the new
+  published package (the `.crate` file from the registry, unpacked and
+  read, never built), and its diff from the old, and confirm all it
+  does is generate code, write under `OUT_DIR`, run the compiler Cargo
+  names in `RUSTC` only to read its version (`$RUSTC --version`), and
+  emit only the `cargo:` directives `rustc-cfg`, `rustc-check-cfg`,
+  `rerun-if-changed`, `rerun-if-env-changed` and `warning`. It opens no
+  network connection, starts no other process, passes nothing to the
+  linker (no `rustc-link-*` or other link directive), reads or writes
+  no file outside its own package and `OUT_DIR`, and reads no
+  environment variable beyond those Cargo sets. Your pass comment names
+  each such package and version and states that you read its build code
+  and found it within these limits. Code you cannot read in full, or
+  that does anything else, makes the PR the owner's.
 Secrets in jobs that neither run the tool nor receive anything from one
 do not count. Where any of these fails, the rule above for privileged
 workflows wins. A member's `REVIEW.md` may draw this line more strictly,
