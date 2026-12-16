@@ -1,7 +1,7 @@
 # curve-rig
 
 Shared agent scaffolding for a family of repositories developed largely by
-Claude Code agents. It makes a cloud session in any member repo come up
+Claude Code agents. It makes a cloud session in any member repository come up
 provisioned, gives every repo the same reviewer and the same beads workflow,
 and keeps the per-repo instruction files from drifting apart.
 
