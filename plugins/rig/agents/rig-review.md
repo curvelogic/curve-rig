@@ -201,10 +201,21 @@ applies that row's rule. It holds only where all of these are true:
   network connection, starts no other process, passes nothing to the
   linker (no `rustc-link-*` or other link directive), reads or writes
   no file outside its own package and `OUT_DIR`, and reads no
-  environment variable beyond those Cargo sets. Your pass comment names
+  environment variable beyond those Cargo sets. The limits hold for
+  everything that code runs, not only the crate itself: a proc-macro's
+  dependencies and a build script's build-dependencies run at build
+  time too, so any of them the bump changes is read and judged the same
+  way. They hold for the code it generates as well, since the compiler
+  acts on that at build time: the generated code may not read an
+  environment variable (`env!`, `option_env!`), include a file outside
+  its own package or `OUT_DIR` (`include!`, `include_str!`,
+  `include_bytes!`), or pass anything to the linker (`#[link]`,
+  `#[link_name]` and the like). Where you cannot tell from the source
+  what will be generated, the PR is the owner's. Your pass comment names
   each such package and version and states that you read its build code
-  and found it within these limits. Code you cannot read in full, or
-  that does anything else, makes the PR the owner's.
+  and what it generates and found both within these limits. Code you
+  cannot read in full, or that does anything else, makes the PR the
+  owner's.
 Secrets in jobs that neither run the tool nor receive anything from one
 do not count. Where any of these fails, the rule above for privileged
 workflows wins. A member's `REVIEW.md` may draw this line more strictly,
