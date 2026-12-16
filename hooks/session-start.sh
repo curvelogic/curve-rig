@@ -46,6 +46,13 @@ trap 'rig_on_signal' INT TERM
 rig_deadline_init "${RIG_BUDGET:-840}"
 rig_ensure_path
 
+# A session may build its agent list before the setup script links the
+# reviewer (README, "The reviewer in a session started early"), so name
+# the skill that dispatches it either way.
+if [ -e "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents/rig-review.md" ]; then
+    rig_log "reviewer: dispatch it with the rig-review-dispatch skill (general-purpose if rig-review is not an agent type here)"
+fi
+
 root="${CLAUDE_PROJECT_DIR:-$PWD}"
 
 if [ -z "$(rig_trusted_owners)" ]; then
