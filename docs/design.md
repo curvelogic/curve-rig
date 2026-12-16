@@ -42,6 +42,14 @@ confirmed against the Claude Code documentation:
    `~/.claude/settings.json` written during setup survives the session's
    launch, and its `startup` hook runs once the session starts — in a
    multi-repo session too, where no repository's own hooks run.
+10. **A session may build its agent list before the setup script ends.**
+    In some cloud sessions (threads in a Claude project) the session starts
+    while the setup script runs. Skills and settings written by the script
+    are still picked up, but the list of agent types is built once, at
+    start, so `rig-review` linked by the script is not a dispatchable type
+    there. Sessions dispatch the reviewer through the `rig-review-dispatch`
+    skill, which falls back to `general-purpose` running `rig-review.md`
+    (README → *The reviewer in a session started early*).
 
 Constraints 8 and 9 were checked with a stand-in public repository and a
 trivial hook; rig's own setup-script path is proved once it is public

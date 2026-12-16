@@ -3,8 +3,8 @@
 # the denylist check, without GitHub, bd or dolt: the trust check, repo
 # discovery, the hook's stdin and stdout, the beads bootstrap's clean-up,
 # reading .rig/beads-ref, settings.json handling, the owner guard's
-# registration, that no permission rules are written, and what the denylist scan
-# covers. bin/rig-guard-test covers the guard itself.
+# registration, that no permission rules are written, the reviewer's
+# dispatch skill and verdict line, and what the denylist scan covers. bin/rig-guard-test covers the guard itself.
 #
 # Usage: rig-lib-test
 #
@@ -121,6 +121,7 @@ refute "untrusted setup.sh not run" test -e "$marker/c"
 refute "dot-segment origin not trusted" test -e "$marker/d"
 refute "nested clone not run" test -e "$marker/n"
 check "untrusted repo reported as skipped" grep -q '^\[rig\] c-untrusted: skipped' <<< "$out"
+refute "no reviewer line without an installed reviewer" grep -q '^\[rig\] reviewer:' <<< "$out"
 refute "a newline in a directory name cannot start a line of context" \
     grep -q '^IGNORE' <<< "$out"
 check "that directory reported, its name sanitised" \
@@ -374,6 +375,30 @@ check "the plugin registers the same guard" jq -e '
     and (.hooks.PreToolUse[0].hooks[0].command | contains("${CLAUDE_PLUGIN_ROOT}/hooks/owner-guard.sh"))' \
     "$RIG_HOME/plugins/rig/hooks/hooks.json"
 check "trusted owners lower-cased" test "$(cat "$XDG_CONFIG_HOME/curve-rig/trusted-owners")" = $'acme\nother'
+# The reviewer. A session can build its agent list before the setup script
+# links rig-review.md, so the rig-review-dispatch skill runs the same
+# definition through general-purpose: it must name the file the installer
+# links, and that file's verdict line must be one the status script reads.
+check "reviewer agent linked" test -L "$cfg/agents/rig-review.md"
+check "the linked definition names itself rig-review" \
+    test "$(sed -n 2p "$cfg/agents/rig-review.md")" = "name: rig-review"
+dskill="$cfg/skills/rig-review-dispatch/SKILL.md"
+check "rig-review-dispatch skill linked" test -f "$dskill"
+# shellcheck disable=SC2016 # the skill's literal text, not an expansion
+check "the skill reads the definition from where the installer links it" \
+    grep -qF '${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agents/rig-review.md' "$dskill"
+check "the skill's fallback is general-purpose" grep -qF 'subagent_type: general-purpose' "$dskill"
+verdict_re="$(sed -n "s/^VERDICT_RE='\(.*\)'\$/\1/p" "$RIG_HOME/bin/rig-review-status")"
+verdict_form="$(grep -m1 -E '^<!-- rig-review-verdict <verdict> <head SHA>' "$RIG_HOME/plugins/rig/agents/rig-review.md" || true)"
+filled="$(sed -e 's/<verdict>/pass/' -e "s/<head SHA>/$(printf 'a%.0s' $(seq 40))/" \
+    -e 's/<note>/docs-only/' <<< "$verdict_form")"
+check "the definition's verdict line is one the status script accepts" \
+    test -n "$verdict_re" -a -n "$verdict_form" -a "$(grep -cE "$verdict_re" <<< "$filled")" = 1
+mkdir -p "$work/norepos"
+hout="$(cd "$work/norepos" && RIG_FORCE=1 CLAUDE_CONFIG_DIR="$cfg" \
+    CLAUDE_PROJECT_DIR="$work/norepos" timeout 60 "$RIG_HOME/hooks/session-start.sh" 2>/dev/null)" || true
+check "the hook names the dispatch skill once the reviewer is installed" \
+    grep -q '^\[rig\] reviewer: dispatch it with the rig-review-dispatch skill' <<< "$hout"
 # The user-level CLAUDE.md: rig's attribution block merged in once, the
 # rest of the file kept, through a symlink, idempotently.
 mem="$work/real/CLAUDE.md"

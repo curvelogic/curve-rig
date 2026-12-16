@@ -44,6 +44,36 @@ applied by CI. Why, and how: [`docs/relay.md`](docs/relay.md).
 
 Full account: [`docs/design.md`](docs/design.md).
 
+### The reviewer in a session started early
+
+A session builds its list of agent types once, when it starts, and re-reads
+skills and settings later. Some cloud sessions (threads in a Claude
+project, for one) start while the environment's setup script is still
+running, so `rig-install` links `~/.claude/agents/rig-review.md` after the
+list is built: the file is there and rig's skills appear, but dispatching
+`rig-review` fails with "Agent type 'rig-review' not found". Nothing the
+setup script does can change a running session's list.
+
+So sessions dispatch the reviewer with the `rig-review-dispatch` skill. It
+uses the `rig-review` agent type where the session lists it, and otherwise a
+`general-purpose` agent told to read `rig-review.md` and follow its body as
+its instructions: the same gates, the same verdict comment and verdict line.
+Nothing downstream depends on the agent's type name: the review-status
+workflow reads the verdict line, and the owner guard checks commands. The
+SessionStart hook names the skill in its output once the reviewer is
+installed.
+
+To see the list a session built, dispatch `rig-review` and read the error.
+To see what a session started now would list, with no model call:
+
+```bash
+claude -p --output-format stream-json --verbose 'Reply OK.' </dev/null \
+  | jq -r 'select(.type == "system" and .subtype == "init") | .agents[]'
+```
+
+`bin/rig-hook-test` starts such a session, so it passes even where an
+early-started session lacks the agent type.
+
 ## Using rig in a cloud environment
 
 In the environment's setup script, pinned to a reviewed commit, naming the

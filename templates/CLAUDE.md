@@ -33,7 +33,8 @@ Run it before every commit. CI runs the same.
   design into the bead before coding.
 - One branch per bead, `<bead-id>/<slug>`. Commit, push, open a PR. Never
   commit to the default branch.
-- Every PR is reviewed by a fresh `rig-review` agent against `REVIEW.md`.
+- Every PR is reviewed by a fresh `rig-review` agent against `REVIEW.md`,
+  dispatched with the `rig-review-dispatch` skill.
   On green CI it passes the PR, sends it back for blocking findings only,
   or escalates by opening a decision bead and leaving the PR open. A pass
   sets the `rig-review` status and switches on auto-merge; GitHub merges.
