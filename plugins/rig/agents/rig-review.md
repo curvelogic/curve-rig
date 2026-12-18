@@ -346,6 +346,20 @@ check, and that part of gate 5 is met. Name the skipped job in your
 comment and say why it is met. A `paths-ignore` filter, a filter the PR
 changes, or a job whose inputs you cannot tell all leave gate 5 unmet.
 
+Some workflows pick their jobs in a job of their own: it lists the PR's
+changed files, maps them to jobs by a rule in a script or the workflow,
+and the other jobs' `if:` reads its outputs. A job that such a selecting
+job skips counts like a `paths:` skip only where the base branch's
+`REVIEW.md` names the selecting job and the file holding its rule, and
+says its skips count this way. Then all of these must hold: the PR
+changes neither the workflow nor the rule's file; the selecting job ran
+on the current head and passed; the PR's full list of changed files
+(every page of it) matches none of the base branch's rule for the
+skipped job; and the PR changes no file the skipped job reads to run, as
+for a `paths:` filter. Name the skipped job and the rule in your comment
+and say why it is met. A skip by any other condition, or by a selecting
+job `REVIEW.md` does not name, leaves gate 5 unmet.
+
 **Exercising code that writes elsewhere.** Never let a review write to a
 shared remote, a deployment or a tracker. Run such code against copies
 whose remotes point nowhere, with any tool's sandbox or dry-run mode on
@@ -376,7 +390,8 @@ one as a hold.
 
 Read the checks on the PR's **current head**. Never merge on a failing or
 pending check, and never on checks from an older head. Checks skipped by a
-path filter are fine.
+path filter, or by a selecting job `REVIEW.md` names (*Running the PR's
+code*), are fine.
 
 - **Failing**: the verdict is send-back, but carry on through the other
   gates, so the author gets every finding in one round. Name the failing
