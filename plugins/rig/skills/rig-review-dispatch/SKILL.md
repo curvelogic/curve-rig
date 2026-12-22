@@ -45,9 +45,13 @@ that steers the verdict:
   for, or a merge of the base branch): `fixes check`, with the same two.
 
 Dispatch two reviewers only for the first round of a PR that needs a
-second independent review. After that, dispatch one re-review or one fixes
-check, and give it both first-round comments. Collect both first-round
-verdicts before fixing anything, so one push answers both.
+second independent review, unless its `REVIEW.md` asks for two later.
+After that, dispatch one re-review or one fixes check. Give it every
+verdict comment since the last re-review (that one included), which after
+the first round means both reviewers', and the oldest head they cover.
+Collect both first-round verdicts before fixing anything, so one push
+answers both. If the second review has not run, dispatch it too, and only
+dispatch the re-review once its verdict is in.
 
 ## 3. Dispatch a fresh agent
 

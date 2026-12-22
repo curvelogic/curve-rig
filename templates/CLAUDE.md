@@ -47,8 +47,9 @@ Run it before every commit. CI runs the same.
   where `REVIEW.md` asks for them, are for the first round only. A small
   push after a pass gets one fixes check, not a new review. Run first
   reviews, second reviews and any review of a sensitive area at the
-  session's model; a re-review of a non-sensitive PR may pass a cheaper
-  model as the Agent tool's `model` override, saying so in the dispatch.
+  session's model; a re-review or fixes check of a non-sensitive PR may
+  pass a cheaper model as the Agent tool's `model` override, saying so in
+  the dispatch.
 - In a cloud session, finish beads work with the `rig-relay` skill — `bd`
   writes are otherwise lost with the container. It pushes them on a
   `beads-inbox/…` branch of their own; never commit `.beads/inbox/` files
