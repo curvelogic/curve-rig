@@ -43,10 +43,13 @@ Run it before every commit. CI runs the same.
 - After a send-back, fix the blocking findings and dispatch a re-review
   with the PR number, the head SHA the previous review covered and that
   review's comment. Two rounds by default; if the second still finds
-  blocking problems, the reviewer escalates to the owner. Run first
+  blocking problems, the reviewer escalates to the owner. Two reviewers,
+  where `REVIEW.md` asks for them, are for the first round only. A small
+  push after a pass gets one fixes check, not a new review. Run first
   reviews, second reviews and any review of a sensitive area at the
-  session's model; a re-review of a non-sensitive PR may pass a cheaper
-  model as the Agent tool's `model` override, saying so in the dispatch.
+  session's model; a re-review or fixes check of a non-sensitive PR may
+  pass a cheaper model as the Agent tool's `model` override, saying so in
+  the dispatch.
 - In a cloud session, finish beads work with the `rig-relay` skill — `bd`
   writes are otherwise lost with the container. It pushes them on a
   `beads-inbox/…` branch of their own; never commit `.beads/inbox/` files

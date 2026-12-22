@@ -1,6 +1,6 @@
 ---
 name: rig-review-dispatch
-description: Dispatch rig's reviewer (rig-review) for a pull request, as the `rig-review` agent type or, where this session does not list that type, as a general-purpose agent running the same definition. Use whenever a repository's workflow says to dispatch a fresh rig-review agent, for a first review, a second independent review or a re-review.
+description: Dispatch rig's reviewer (rig-review) for a pull request, as the `rig-review` agent type or, where this session does not list that type, as a general-purpose agent running the same definition. Use whenever a repository's workflow says to dispatch a fresh rig-review agent, for a first review, a second independent review, a re-review or a fixes check.
 ---
 
 # Dispatching the reviewer
@@ -40,7 +40,18 @@ that steers the verdict:
 - the PR number (and repository, in a session with several);
 - for a second, independent review: `second review`;
 - for a re-review: `re-review`, the head SHA the previous review covered,
-  and that review's comment.
+  and that review's comment;
+- for a small push after a pass (the fixes a `pass after fixes` asked
+  for, or a merge of the base branch): `fixes check`, with the same two.
+
+Dispatch two reviewers only for the first round of a PR that needs a
+second independent review, unless its `REVIEW.md` asks for two later.
+After that, dispatch one re-review or one fixes check. Give it every
+verdict comment since the last re-review (that one included), which after
+the first round means both reviewers', and the oldest head they cover.
+Collect both first-round verdicts before fixing anything, so one push
+answers both. If the second review has not run, dispatch it too, and only
+dispatch the re-review once its verdict is in.
 
 ## 3. Dispatch a fresh agent
 
@@ -68,7 +79,8 @@ Either way:
 
 - One fresh agent per review: never reuse one, never review it yourself.
 - Pass no `model` override, except where the definition's model-tier note
-  allows one for a re-review; it gives the session's tier otherwise.
+  allows one for a re-review or fixes check; it gives the session's
+  tier otherwise.
 - Say in your report which route ran (`rig-review`, or `general-purpose`
   running `rig-review.md`).
 
