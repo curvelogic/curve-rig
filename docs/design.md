@@ -280,11 +280,22 @@ verdict comments on the PR, each of which names the round and the head it
 covers. If the last round still finds blocking problems, the reviewer
 escalates to the owner with a hold instead of sending back.
 
+A second independent review happens once, in the first round. One reviewer
+does each later review and answers for the findings of both. The trade is
+deliberate: a second reader of the fixes would sometimes catch what the
+first misses, but costs nearly as much as a whole review each time.
+
+A small push after a pass (non-blocking fixes a member's `REVIEW.md` wants
+before the merge, or a merge of the base branch) gets a **fixes check**:
+one reviewer reads only the changed lines and relies on CI for the check.
+It is not a round. A push that changes behaviour beyond the listed
+findings gets a re-review instead.
+
 First reviews, second independent reviews and any review touching a
-sensitive area run at the dispatching session's tier. A re-review of a
-non-sensitive PR may run on a cheaper model: the agent definition says
-`model: inherit`, and the dispatcher passes the Agent tool's `model`
-override for such a re-review only.
+sensitive area run at the dispatching session's tier. A re-review or
+fixes check of a non-sensitive PR may run on a cheaper model: the agent
+definition says `model: inherit`, and the dispatcher passes the Agent
+tool's `model` override for those only.
 
 ## Naming
 
