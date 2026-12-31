@@ -60,8 +60,16 @@ Run it before every commit. CI runs the same.
 - What counts as the owner's decision, and who merges a held PR:
   `REVIEW.md` → *Owner signals*. Never merge a held PR, post a hold
   release or remove the `owner-review` label.
-- Cross-project work and decisions waiting on the owner live in the owner's
-  org-level tracker, not here.
+- Decisions and merges waiting on the owner are beads labelled `human`, and
+  only what waits now has the label. A decision is a bead of type
+  `decision`, titled as the question, with the options and a recommendation,
+  blocking the work it holds up. A PR the owner must merge has its own bead
+  labelled once it is reviewed and green, with the PR as its external
+  reference. The label comes off when the ask is settled. A bead never
+  records an approval that counts as the owner's. In a public repository the
+  text must be fit to publish; what can't be goes to the owner's org-level
+  tracker.
+- Cross-project work lives in the owner's org-level tracker, not here.
 
 ## Reserved for the owner
 
